@@ -30,6 +30,9 @@ importers:
       eslint:
         specifier: 10.14.0
         version: 10.14.0(jiti@2.7.0)
+      playwright-core:
+        specifier: 1.65.0
+        version: 1.65.0
       prettier:
         specifier: 3.8.1
         version: 3.8.1
@@ -51,6 +54,9 @@ importers:
       typescript-eslint:
         specifier: 8.72.1
         version: 8.72.1(eslint@10.14.0(jiti@2.7.0))(typescript@5.9.3)
+      vite:
+        specifier: 8.3.6
+        version: 8.3.6(@types/node@24.10.9)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)
       vitest:
         specifier: 4.0.18
         version: 4.0.18(@types/node@24.10.9)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
@@ -112,6 +118,9 @@ importers:
       '@kdsfac/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@kdsfac/sync-client':
+        specifier: workspace:*
+        version: link:../../packages/sync-client
       '@kdsfac/ui-web':
         specifier: workspace:*
         version: link:../../packages/ui-web
@@ -1654,6 +1663,11 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  playwright-core@1.65.0:
+    resolution: {integrity: sha512-vNSKgH6YqtN7cdT/L334zo0a+YwkrpicyrHJlWWPIm/Q+Nn2SWInil01oT0mbu96U4GgoRtCYQD9CzJQgju+lA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   postcss@8.5.32:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
@@ -3421,6 +3435,8 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.65.0: {}
 
   postcss@8.5.32:
     dependencies:

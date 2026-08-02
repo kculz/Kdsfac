@@ -12,7 +12,8 @@
     "@kdsfac/contracts": "workspace:*",
     "@kdsfac/ui-web": "workspace:*",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "@kdsfac/sync-client": "workspace:*"
   },
   "devDependencies": {
     "vite": "8.3.6",
