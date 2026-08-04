@@ -5,7 +5,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["**/*.{js,mjs,ts,tsx}"],
+    files: ["**/*.{js,mjs,ts,mts,tsx}"],
     languageOptions: {
       globals: {
         process: "readonly",
