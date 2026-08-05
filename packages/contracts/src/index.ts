@@ -123,7 +123,11 @@ export interface Change {
   event: DomainEvent;
 }
 
-export const stationSchema = z.object({ id: uuid, name: z.string() });
+export const stationSchema = z.object({
+  id: uuid,
+  name: z.string(),
+  version: z.number().int().positive(),
+});
 export const deviceSchema = z.object({
   id: uuid,
   name: z.string(),
@@ -133,3 +137,158 @@ export const deviceSchema = z.object({
 });
 export type Device = z.infer<typeof deviceSchema>;
 export type Station = z.infer<typeof stationSchema>;
+
+export const tokensSchema = z.object({
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1),
+  expiresIn: z.number().int().positive(),
+});
+export type AuthTokens = z.infer<typeof tokensSchema>;
+export const principalSchema = z.object({
+  tenantId: uuid,
+  outletId: uuid,
+  actorId: uuid,
+  permissions: z.array(z.string()),
+  deviceId: uuid.optional(),
+  stationIds: z.array(uuid).optional(),
+});
+export const sessionContextSchema = z.object({
+  principal: principalSchema,
+  outlet: z.object({ id: uuid, name: z.string() }),
+  authority: z.object({
+    nodeId: z.string(),
+    epoch: z.number().int().positive(),
+    mode: z.enum(["cloud_primary", "edge_primary"]),
+  }),
+  server: z.object({
+    nodeId: z.string(),
+    role: z.enum(["cloud", "edge"]),
+    canWrite: z.boolean(),
+  }),
+});
+export type SessionContext = z.infer<typeof sessionContextSchema>;
+export const menuItemSchema = z.object({
+  active: z.boolean(),
+  id: uuid,
+  name: z.string(),
+  priceMinor: z.number().int().nonnegative(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  stationId: uuid,
+  version: z.number().int().positive(),
+});
+export const kitchenTicketSchema = z.object({
+  id: uuid,
+  orderId: uuid,
+  stationId: uuid,
+  itemId: uuid,
+  name: z.string(),
+  quantity: z.number().int().positive(),
+  notes: z.string(),
+  status: kitchenStatusSchema,
+  version: z.number().int().positive(),
+  startedAt: z.iso.datetime().nullable(),
+  bumpedAt: z.iso.datetime().nullable(),
+  recalledAt: z.iso.datetime().nullable(),
+});
+export type MenuItem = z.infer<typeof menuItemSchema>;
+export type KitchenTicket = z.infer<typeof kitchenTicketSchema>;
+
+const nameSchema = z.string().trim().min(1).max(100);
+const lineSchema = z
+  .object({
+    id: uuid,
+    menuItemId: uuid,
+    quantity: z.number().int().min(1).max(100),
+    notes: z.string().max(500).default(""),
+  })
+  .strict();
+export const createStationSchema = z
+  .object({ id: uuid, name: nameSchema })
+  .strict();
+export const updateStationSchema = z
+  .object({ expectedVersion: z.number().int().positive(), name: nameSchema })
+  .strict();
+const catalogFields = {
+  name: nameSchema,
+  stationId: uuid,
+  priceMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+};
+export const createMenuItemSchema = z
+  .object({ id: uuid, ...catalogFields })
+  .strict();
+export const updateMenuItemSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    ...catalogFields,
+    active: z.boolean(),
+  })
+  .strict();
+export const createStaffSchema = z
+  .object({
+    email: z.email().transform((s) => s.toLowerCase()),
+    password: z.string().min(12).max(256),
+    bundle: z.enum(["cashier", "cook", "manager"]),
+  })
+  .strict();
+const assignedStations = z
+  .array(uuid)
+  .min(1)
+  .max(20)
+  .refine((ids) => new Set(ids).size === ids.length, "Duplicate stations");
+export const createPairingSchema = z
+  .object({
+    id: uuid,
+    name: nameSchema,
+    code: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+    stationIds: assignedStations,
+  })
+  .strict();
+export const claimPairingSchema = z
+  .object({
+    code: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+    credential: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+  })
+  .strict();
+export const amendOrderSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    items: z.array(lineSchema).min(1).max(100),
+  })
+  .strict()
+  .refine(
+    (v) => new Set(v.items.map((i) => i.id)).size === v.items.length,
+    "Duplicate order line IDs",
+  );
+export const cancelOrderSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    reason: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+export const orderSummarySchema = z.object({
+  id: uuid,
+  status: orderStatusSchema,
+  version: z.number().int().positive(),
+  totalMinor: z.number().int().nonnegative(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
+export const orderViewSchema = orderSummarySchema.extend({
+  orderNumber: z.string(),
+  paymentStatus: z.enum(["unpaid", "partial", "paid", "refunded"]),
+  type: z.enum(["dine_in", "takeaway", "delivery"]),
+  paymentPolicy: z.enum(["pay_at_counter", "pay_later"]),
+  items: z.array(
+    z.object({
+      id: uuid,
+      menuItemId: uuid,
+      stationId: uuid,
+      name: z.string(),
+      priceMinor: z.number().int().nonnegative(),
+      quantity: z.number().int().positive(),
+      notes: z.string(),
+    }),
+  ),
+});
+export type OrderView = z.infer<typeof orderViewSchema>;
