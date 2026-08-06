@@ -35,6 +35,11 @@ export async function seed(
       "kitchen.start",
       "kitchen.recall",
       "devices.manage",
+      "catalog.manage",
+      "routing.manage",
+      "staff.manage",
+      "orders.amend",
+      "orders.cancel",
       "outlets.create",
     ]) {
       await db.exec(

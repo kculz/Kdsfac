@@ -4,6 +4,7 @@ export type Tx = Transaction;
 export const migrations = [
   "001-foundation",
   "002-kitchen-device-controls",
+  "003-outlet-operations",
 ] as const;
 export class Database {
   readonly sequelize: Sequelize;
