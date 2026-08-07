@@ -292,3 +292,73 @@ export const orderViewSchema = orderSummarySchema.extend({
   ),
 });
 export type OrderView = z.infer<typeof orderViewSchema>;
+
+// Version 1 deliberately queues only order and kitchen commands, never credentials
+// or administrative changes. The session remains the source of authorization.
+export const syncCursorSchema = z
+  .string()
+  .regex(/^\d{1,19}$/)
+  .refine(
+    (value) => BigInt(value) <= 9223372036854775807n,
+    "Cursor exceeds supported range",
+  );
+export const pendingOperationSchema = z
+  .object({
+    operationId: uuid,
+    deviceId: uuid,
+    outletId: uuid,
+    authorityEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    clientSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    createdAt: z.iso.datetime(),
+    type: z.enum([
+      "order.create",
+      "order.submit",
+      "order.amend",
+      "order.cancel",
+      "kitchen.item.start",
+      "kitchen.item.bump",
+      "kitchen.item.recall",
+    ]),
+    aggregateId: uuid,
+    expectedVersion: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+export const syncPushSchema = z
+  .object({
+    protocolVersion: z.literal(1),
+    operation: pendingOperationSchema,
+  })
+  .strict();
+export const syncReceiptSchema = z.object({
+  protocolVersion: z.literal(1),
+  operationId: uuid,
+  status: z.enum([
+    "applied",
+    "already_applied",
+    "rejected",
+    "needs_resolution",
+  ]),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+export type SyncReceipt = z.infer<typeof syncReceiptSchema>;
+export const syncSnapshotSchema = z.object({
+  protocolVersion: z.literal(1),
+  cursor: syncCursorSchema,
+  context: sessionContextSchema,
+  menu: z.array(menuItemSchema),
+  tickets: z.array(kitchenTicketSchema),
+  recentOrders: z.array(orderSummarySchema),
+  orders: z.array(orderViewSchema).max(100).default([]),
+});
+export type SyncSnapshot = z.infer<typeof syncSnapshotSchema>;
+export const syncPullSchema = z.object({
+  changes: z.array(z.object({ cursor: syncCursorSchema, event: eventSchema })),
+  cursor: syncCursorSchema,
+  hasMore: z.boolean(),
+});
