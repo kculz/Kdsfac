@@ -16,3 +16,5 @@ export async function reconcile(store: LocalStore, transport: Transport) {
   const batch = await transport.pull(await store.cursor());
   await store.transaction((tx) => tx.applyChanges(batch.changes, batch.cursor));
 }
+
+export { ApiClient, ApiError, type Workspace } from "./api-client.js";
