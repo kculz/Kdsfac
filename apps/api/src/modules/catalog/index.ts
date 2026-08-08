@@ -18,10 +18,11 @@ export class CatalogService {
     private stations: StationService,
     private commands: CommandService,
   ) {}
-  async menu(p: Principal, all = false) {
+  async menu(p: Principal, all = false, tx?: Tx) {
     return this.db.rows(
       'SELECT id,name,price_minor::float8 AS "priceMinor",currency,station_id AS "stationId",version,active FROM menu_items WHERE tenant_id=:tenant AND outlet_id=:outlet AND (active=true OR :all = true) ORDER BY name',
       { tenant: p.tenantId, outlet: p.outletId, all },
+      tx,
     );
   }
   async create(ctx: CommandContext, input: MenuInput & { id: string }) {

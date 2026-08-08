@@ -1,4 +1,4 @@
-import type { Database } from "@kdsfac/database";
+import type { Database, Tx } from "@kdsfac/database";
 import {
   orderViewSchema,
   type OrderView,
@@ -38,10 +38,34 @@ export class OrderingService {
     );
     return orderViewSchema.parse({ ...order, items });
   }
-  async list(p: Principal) {
+  async list(p: Principal, tx?: Tx) {
     return this.db.rows(
-      'SELECT id,status,version,total_minor::float8 AS "totalMinor",currency FROM orders WHERE tenant_id=:tenant AND outlet_id=:outlet ORDER BY created_at DESC LIMIT 100',
+      'SELECT id,status,version,total_minor::float8 AS "totalMinor",currency FROM orders WHERE tenant_id=:tenant AND outlet_id=:outlet ORDER BY created_at DESC,id DESC LIMIT 100',
       { tenant: p.tenantId, outlet: p.outletId },
+      tx,
+    );
+  }
+  async recentViews(p: Principal, tx: Tx): Promise<OrderView[]> {
+    const orders = await this.db.rows(
+      'SELECT id,order_number AS "orderNumber",status,version,total_minor::float8 AS "totalMinor",currency,payment_status AS "paymentStatus",order_type AS type,payment_policy AS "paymentPolicy" FROM orders WHERE tenant_id=:tenant AND outlet_id=:outlet ORDER BY created_at DESC,id DESC LIMIT 100',
+      { tenant: p.tenantId, outlet: p.outletId },
+      tx,
+    );
+    if (!orders.length) return [];
+    const items = await this.db.rows(
+      'SELECT order_id AS "orderId",id,menu_item_id AS "menuItemId",station_id AS "stationId",name,price_minor::float8 AS "priceMinor",quantity,notes FROM order_items WHERE tenant_id=:tenant AND outlet_id=:outlet AND order_id IN (:ids) ORDER BY id',
+      {
+        tenant: p.tenantId,
+        outlet: p.outletId,
+        ids: orders.map((order) => order.id),
+      },
+      tx,
+    );
+    return orders.map((order) =>
+      orderViewSchema.parse({
+        ...order,
+        items: items.filter((item) => item.orderId === order.id),
+      }),
     );
   }
   async create(ctx: CommandContext, input: CreateOrder) {

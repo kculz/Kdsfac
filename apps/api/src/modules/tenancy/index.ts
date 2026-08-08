@@ -2,7 +2,7 @@ import { DomainError } from "@kdsfac/domain";
 import { sessionContextSchema } from "@kdsfac/contracts";
 import type { Principal } from "../identity/index.js";
 import { randomUUID } from "node:crypto";
-import type { Database } from "@kdsfac/database";
+import type { Database, Tx } from "@kdsfac/database";
 import type {
   CommandContext,
   CommandService,
@@ -20,10 +20,11 @@ export class TenancyService {
       { tenant: p.tenantId, user: p.actorId },
     );
   }
-  async context(principal: Principal) {
+  async context(principal: Principal, tx?: Tx) {
     const [outlet] = await this.db.rows(
       "SELECT o.id,o.name,a.authority_node_id,a.authority_epoch,a.mode FROM outlets o JOIN outlet_authorities a ON a.tenant_id=o.tenant_id AND a.outlet_id=o.id WHERE o.tenant_id=:tenant AND o.id=:outlet",
       { tenant: principal.tenantId, outlet: principal.outletId },
+      tx,
     );
     if (!outlet)
       throw new DomainError(

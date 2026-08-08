@@ -50,14 +50,14 @@ export class KitchenService {
       });
     }
   }
-  async tickets(p: Principal) {
+  async tickets(p: Principal, tx?: Tx) {
     if (!p.deviceId && !p.permissions.includes("orders.read"))
       throw new DomainError(
         "DEVICE_REQUIRED",
         "Enroll this kitchen display before viewing tickets",
         403,
       );
-    return this.db.rows(
+    const tickets = await this.db.rows(
       `SELECT k.id,k.order_id AS "orderId",k.station_id AS "stationId",ki.id AS "itemId",ki.status,ki.version,ki.started_at AS "startedAt",ki.bumped_at AS "bumpedAt",ki.recalled_at AS "recalledAt",i.name,i.quantity,i.notes FROM kitchen_tickets k JOIN kitchen_ticket_items ki ON ki.ticket_id=k.id JOIN order_items i ON i.id=ki.order_item_id WHERE k.tenant_id=:tenant AND k.outlet_id=:outlet AND k.cancelled_at IS NULL ${p.deviceId ? "AND k.station_id IN (:stations)" : ""} ORDER BY k.created_at,k.id`,
       {
         tenant: p.tenantId,
@@ -66,7 +66,23 @@ export class KitchenService {
           ? p.stationIds
           : ["00000000-0000-4000-8000-000000000000"],
       },
+      tx,
     );
+    return tickets.map((ticket) => ({
+      ...ticket,
+      startedAt:
+        ticket.startedAt instanceof Date
+          ? ticket.startedAt.toISOString()
+          : ticket.startedAt,
+      bumpedAt:
+        ticket.bumpedAt instanceof Date
+          ? ticket.bumpedAt.toISOString()
+          : ticket.bumpedAt,
+      recalledAt:
+        ticket.recalledAt instanceof Date
+          ? ticket.recalledAt.toISOString()
+          : ticket.recalledAt,
+    }));
   }
   async transition(
     ctx: CommandContext,

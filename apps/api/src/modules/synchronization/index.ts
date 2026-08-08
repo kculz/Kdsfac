@@ -15,7 +15,11 @@ export class CommandService {
     private role: "edge" | "cloud",
     private refreshDeviceScope?: (p: Principal, tx: Tx) => Promise<Principal>,
   ) {}
-  async run(
+  async run(...args: Parameters<CommandService["runWithReplay"]>) {
+    return (await this.runWithReplay(...args)).result;
+  }
+  // Both HTTP commands and sync push share one receipt/fingerprint namespace.
+  async runWithReplay(
     p: Principal,
     key: string,
     epoch: number,
@@ -67,7 +71,7 @@ export class CommandService {
             "IDEMPOTENCY_KEY_REUSED",
             "Operation ID was used for a different command",
           );
-        return previous.result_json;
+        return { result: previous.result_json, replayed: true };
       }
       await this.db.exec("SAVEPOINT command_work", {}, tx);
       let result: unknown;
@@ -111,9 +115,9 @@ export class CommandService {
         },
         tx,
       );
-      return result;
+      return { result, replayed: false };
     });
-    const rejected = outcome as {
+    const rejected = outcome.result as {
       __rejected?: boolean;
       code: string;
       message: string;
@@ -173,6 +177,36 @@ export class CommandService {
       ctx.tx,
     );
   }
+  async snapshot<T>(
+    p: Principal,
+    read: (p: Principal, tx: Tx, cursor: string) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      // Every outlet mutation takes FOR UPDATE on this row. Keep the view and
+      // watermark consistent, including device reassignment/revocation.
+      const [authority] = await this.db.rows(
+        "SELECT stream_sequence::text AS cursor FROM outlet_authorities WHERE tenant_id=:tenant AND outlet_id=:outlet FOR SHARE",
+        { tenant: p.tenantId, outlet: p.outletId },
+        tx,
+      );
+      if (!authority)
+        throw new DomainError(
+          "OUTLET_UNAVAILABLE",
+          "Outlet authority unavailable",
+          503,
+        );
+      if (p.deviceId) {
+        if (!this.refreshDeviceScope)
+          throw new DomainError(
+            "NOT_AUTHORIZED",
+            "Device scope validator required",
+            403,
+          );
+        p = await this.refreshDeviceScope(p, tx);
+      }
+      return read(p, tx, authority.cursor);
+    });
+  }
   async pull(p: Principal, cursor: string, limit = 100) {
     // Full events require an outlet-wide permission. Assigned kitchen displays receive only invalidation hints and refetch scoped tickets.
     if (!p.permissions.includes("orders.read"))
@@ -183,6 +217,16 @@ export class CommandService {
       );
     if (!/^\d+$/.test(cursor) || BigInt(cursor) > 9223372036854775807n)
       throw new DomainError("INVALID_CURSOR", "Invalid sync cursor", 400);
+    const [authority] = await this.db.rows(
+      "SELECT stream_sequence::text AS cursor FROM outlet_authorities WHERE tenant_id=:tenant AND outlet_id=:outlet",
+      { tenant: p.tenantId, outlet: p.outletId },
+    );
+    if (!authority || BigInt(cursor) > BigInt(authority.cursor))
+      throw new DomainError(
+        "SYNC_SNAPSHOT_REQUIRED",
+        "Cursor is ahead of this outlet; load a snapshot",
+        409,
+      );
     const changes = await this.db.rows(
       "SELECT sequence::text AS cursor,event_json AS event FROM entity_changes WHERE tenant_id=:tenant AND outlet_id=:outlet AND sequence>CAST(:cursor AS bigint) ORDER BY sequence LIMIT :limit",
       { tenant: p.tenantId, outlet: p.outletId, cursor, limit },

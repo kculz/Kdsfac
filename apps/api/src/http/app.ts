@@ -13,6 +13,7 @@ import type { Database } from "@kdsfac/database";
 import { DomainError } from "@kdsfac/domain";
 import {
   loginSchema,
+  syncPushSchema,
   createStationSchema,
   updateStationSchema,
   createMenuItemSchema,
@@ -33,6 +34,7 @@ import {
 } from "@kdsfac/contracts";
 import { log } from "@kdsfac/observability";
 import { permit, type Principal } from "../modules/identity/index.js";
+import { SynchronizationProtocol } from "../bootstrap/synchronization.js";
 import { services } from "../bootstrap/services.js";
 import type { CommandContext } from "../modules/synchronization/index.js";
 export function createApp(
@@ -383,6 +385,20 @@ export function createApp(
         s.ordering.kitchenAction(ctx, id, input.expectedVersion, action),
       ),
     );
+  });
+  const synchronization = new SynchronizationProtocol(s);
+  router.post("/sync/push", async (req, res) => {
+    const input = syncPushSchema.parse(req.body);
+    res.json(
+      await synchronization.push(
+        res.locals.principal,
+        input.operation,
+        res.locals.requestId,
+      ),
+    );
+  });
+  router.get("/sync/snapshot", async (_req, res) => {
+    res.json(await synchronization.snapshot(res.locals.principal));
   });
   router.get("/sync/pull", async (req, res) => {
     const p = principal(res, "orders.read");
