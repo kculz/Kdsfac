@@ -137,6 +137,7 @@ export class ApiClient {
     body?: unknown,
     key?: string,
     method?: string,
+    timeoutMs = 15000,
   ): Promise<unknown> {
     const generation = this.generation,
       token = this.tokens?.accessToken;
@@ -174,6 +175,7 @@ export class ApiClient {
     const send = (access: string) =>
       this.fetcher(`/api/v1${path}`, {
         ...options,
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { ...headers, Authorization: `Bearer ${access}` },
       });
     let response = await send(token);
@@ -261,6 +263,11 @@ export class ApiClient {
     this.assertGeneration(generation);
     this.deviceToken = pending.credential;
     return this.workspace();
+  }
+  /** Only expose on an explicit user copy action; never persist or log this. */
+  reconnectCredential(): string {
+    if (!this.deviceToken) throw new Error("No enrolled display credential");
+    return this.deviceToken;
   }
   async logout() {
     const generation = this.generation;

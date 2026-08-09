@@ -18,3 +18,9 @@ export async function reconcile(store: LocalStore, transport: Transport) {
 }
 
 export { ApiClient, ApiError, type Workspace } from "./api-client.js";
+export { ApiSyncTransport } from "./sync-transport.js";
+export {
+  DurableSession,
+  projectQueue,
+  type DurableView,
+} from "./durable-session.js";
