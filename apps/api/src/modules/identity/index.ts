@@ -85,6 +85,34 @@ export class IdentityService {
       );
     });
   }
+  async switchOutlet(p: Principal, outletId: string, access: string) {
+    return this.db.transaction(async (tx) => {
+      const [session] = await this.db.rows(
+        "SELECT id FROM refresh_sessions WHERE access_hash=:hash AND revoked_at IS NULL AND access_expires_at>now() FOR UPDATE",
+        { hash: hashToken(access) },
+        tx,
+      );
+      if (!session)
+        throw new DomainError(
+          "INVALID_SESSION",
+          "Session expired or revoked",
+          401,
+        );
+      const [membership] = await this.db.rows(
+        "SELECT user_id FROM user_outlet_roles WHERE tenant_id=:tenant AND outlet_id=:outlet AND user_id=:user LIMIT 1",
+        { tenant: p.tenantId, outlet: outletId, user: p.actorId },
+        tx,
+      );
+      if (!membership)
+        throw new DomainError("NOT_AUTHORIZED", "Outlet unavailable", 403);
+      await this.db.exec(
+        "UPDATE refresh_sessions SET revoked_at=now() WHERE id=:id",
+        { id: session.id },
+        tx,
+      );
+      return this.issue(p.tenantId, outletId, p.actorId, tx);
+    });
+  }
   async logout(access: string) {
     await this.db.exec(
       "UPDATE refresh_sessions SET revoked_at=now() WHERE access_hash=:hash",
@@ -150,3 +178,5 @@ export function permit(p: Principal, permission: string) {
   if (!p.permissions.includes(permission))
     throw new DomainError("NOT_AUTHORIZED", "Permission required", 403);
 }
+
+export { StaffService } from "./staff.js";
