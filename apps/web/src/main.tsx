@@ -1,17 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { SyncPanel } from "./SyncPanel.js";
 import { CashierPanel } from "./CashierPanel.js";
 import { ManagerSetup } from "./ManagerSetup.js";
 import { DevicesPanel } from "./DevicesPanel.js";
 import type { KitchenAction, KitchenTicket } from "@kdsfac/contracts";
-import { ApiClient, ApiError, type Workspace } from "@kdsfac/sync-client";
+import {
+  ApiClient,
+  ApiError,
+  DurableSession,
+  type DurableView,
+  type Workspace,
+} from "@kdsfac/sync-client";
 function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null),
     [signedIn, setSignedIn] = useState(false);
+  const session = useRef<DurableSession | null>(null);
+  const [durable, setDurable] = useState<DurableView | null>(null);
   const [client] = useState(
     () =>
       new ApiClient(fetch, () => {
+        session.current?.close();
+        session.current = null;
+        setDurable(null);
         setWorkspace(null);
         setSignedIn(false);
       }),
@@ -29,15 +41,80 @@ function App() {
     menu = workspace?.menu ?? [],
     tickets = workspace?.tickets ?? [];
   const canWrite = workspace?.context.server.canWrite ?? false;
-  const request = client.request.bind(client);
+  const request: typeof client.request = async (path, body, key, method) => {
+    const current = session.current;
+    if (current && body === undefined && !key && !method) {
+      const view = await current.view();
+      if (path === "/orders") return view.orders;
+      if (/^\/orders\/[0-9a-f-]+$/i.test(path)) {
+        const cached = view.orders.find(
+          (order) => order.id === path.split("/")[2],
+        );
+        if (cached) return cached;
+      }
+    }
+    return client.request(path, body, key, method);
+  };
+  function publish(current: DurableSession, view: DurableView) {
+    if (session.current !== current) return;
+    setDurable(view);
+    setWorkspace(view);
+  }
+  async function connect(data: Workspace) {
+    session.current?.close();
+    session.current = null;
+    setDurable(null);
+    if (!data.context.principal.deviceId) {
+      setWorkspace(data);
+      return;
+    }
+    const current = await DurableSession.open(client, data.context);
+    session.current = current;
+    try {
+      publish(current, await current.refresh());
+    } catch (error) {
+      current.close();
+      if (session.current === current) session.current = null;
+      throw error;
+    }
+  }
+  async function durableCommand(path: string, body: unknown, key: string) {
+    const current = session.current;
+    if (!current)
+      return { result: await request(path, body, key), provisional: false };
+    try {
+      return await current.command(path, body, key);
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403].includes(error.status))
+        await report(error);
+      throw error;
+    } finally {
+      if (session.current === current) publish(current, await current.view());
+    }
+  }
+  async function syncAction(
+    work: (current: DurableSession) => Promise<DurableView>,
+  ) {
+    const current = session.current;
+    if (!current) return;
+    try {
+      publish(current, await work(current));
+    } catch (error) {
+      await report(error);
+      throw error;
+    }
+  }
   const [pairingCode, setPairingCode] = useState("");
   const [configurationVersion, setConfigurationVersion] = useState(0);
   async function switchOutlet(id: string) {
+    session.current?.close();
+    session.current = null;
+    setDurable(null);
     setBusy(true);
     setWorkspace(null);
     try {
       const data = await client.switchOutlet(id);
-      setWorkspace(data);
+      await connect(data);
       setMessage(`Connected to ${data.context.outlet.name}`);
     } catch (e) {
       await client.logout().catch(() => {});
@@ -50,7 +127,7 @@ function App() {
     event.preventDefault();
     setBusy(true);
     try {
-      setWorkspace(await client.pair(pairingCode.trim()));
+      await connect(await client.pair(pairingCode.trim()));
       setPairingCode("");
       setMessage("Display paired");
     } catch (e) {
@@ -61,7 +138,9 @@ function App() {
   }
 
   async function load() {
-    setWorkspace(await client.workspace());
+    const current = session.current;
+    if (current) publish(current, await current.refresh());
+    else setWorkspace(await client.workspace());
   }
   useEffect(() => {
     if (!signedIn) return;
@@ -71,18 +150,26 @@ function App() {
       if (fetching) return;
       fetching = true;
       try {
-        const data = await client.workspace();
-        if (active) setWorkspace(data);
+        const current = session.current;
+        if (current) {
+          const data = await current.refresh();
+          if (active) publish(current, data);
+        } else {
+          const data = await client.workspace();
+          if (active) setWorkspace(data);
+        }
       } catch (e) {
-        if (active) setMessage((e as Error).message);
+        if (active) await report(e);
       } finally {
         fetching = false;
       }
     };
     const timer = setInterval(() => void refresh(), 3000);
+    window.addEventListener("online", refresh);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener("online", refresh);
     };
   }, [signedIn, client, workspace?.context.outlet.id]);
   async function login(event: React.SubmitEvent) {
@@ -91,7 +178,7 @@ function App() {
     try {
       await client.login({ tenantId, outletId, email, password }, deviceToken);
       const data = await client.workspace();
-      setWorkspace(data);
+      await connect(data);
       setSignedIn(true);
       setPassword("");
       setDeviceToken("");
@@ -104,6 +191,10 @@ function App() {
     }
   }
   async function logout() {
+    session.current?.close();
+    session.current = null;
+    setDurable(null);
+    setWorkspace(null);
     setBusy(true);
     try {
       await client.logout();
@@ -118,24 +209,30 @@ function App() {
   }
   async function report(error: unknown) {
     setMessage((error as Error).message);
+    if (error instanceof ApiError && error.status === 403 && session.current) {
+      await client.logout().catch(() => {});
+      return;
+    }
     if (error instanceof ApiError && [403, 409].includes(error.status))
       await load().catch(() => {});
   }
   async function kitchenAction(ticket: KitchenTicket, action: KitchenAction) {
     setBusy(true);
     try {
-      await request(
+      const outcome = await durableCommand(
         `/kitchen/items/${ticket.itemId}/${action}`,
         { expectedVersion: ticket.version },
         crypto.randomUUID(),
       );
-      await load();
+      if (!session.current) await load();
       setMessage(
-        {
-          start: "Preparation started",
-          bump: "Kitchen item bumped",
-          recall: "Item recalled for rework",
-        }[action],
+        outcome.provisional
+          ? "Kitchen change queued on this display"
+          : {
+              start: "Preparation started",
+              bump: "Kitchen item bumped",
+              recall: "Item recalled for rework",
+            }[action],
       );
     } catch (e) {
       await report(e);
@@ -150,7 +247,7 @@ function App() {
           K<span>→</span>F <small>KDSFAC</small>
         </div>
         <div className="session-controls">
-          <span className="badge">PHASE 1B · OUTLET OPERATIONS</span>
+          <span className="badge">PHASE 1C · DURABLE SYNCHRONIZATION</span>
           {signedIn && (
             <button
               className="secondary"
@@ -248,6 +345,8 @@ function App() {
               context={workspace.context}
               request={request}
               onChanged={load}
+              command={durableCommand}
+              durableView={durable}
             />
           )}
           {permissions.includes("kitchen.read") && (
@@ -259,26 +358,6 @@ function App() {
                   items
                 </span>
               </div>
-              {workspace?.deviceRequired && (
-                <form className="notice" onSubmit={(e) => void pairDisplay(e)}>
-                  <p>
-                    This kitchen account needs an enrolled display credential.
-                    Ask a manager for a one-time pairing code.
-                  </p>
-                  <label>
-                    Pairing code
-                    <input
-                      value={pairingCode}
-                      onChange={(e) => setPairingCode(e.target.value)}
-                      autoComplete="off"
-                      required
-                    />
-                  </label>
-                  <button disabled={busy || !canWrite}>
-                    Pair this display
-                  </button>
-                </form>
-              )}
               {!tickets.length && !workspace?.deviceRequired && (
                 <p className="muted empty">
                   No tickets are available for this view yet.
@@ -289,6 +368,15 @@ function App() {
                   <div>
                     <small>
                       #{ticket.orderId.slice(0, 8)} · {ticket.status}
+                      {durable?.queue.some(
+                        (entry) =>
+                          entry.operation.aggregateId === ticket.itemId &&
+                          !["rejected", "needs_resolution"].includes(
+                            entry.receipt?.status ?? "",
+                          ),
+                      )
+                        ? " · provisional"
+                        : ""}
                     </small>
                     <h3>
                       {ticket.quantity} × {ticket.name}
@@ -338,6 +426,38 @@ function App() {
               </p>
             )}
         </div>
+      )}
+      {signedIn && workspace && !workspace.context.principal.deviceId && (
+        <form className="notice" onSubmit={(e) => void pairDisplay(e)}>
+          <p>
+            {workspace.deviceRequired
+              ? "This kitchen account needs an enrolled display credential. "
+              : "Pair this console to enable durable commands. "}
+            Ask a manager for a one-time pairing code.
+          </p>
+          <label>
+            Pairing code
+            <input
+              value={pairingCode}
+              onChange={(e) => setPairingCode(e.target.value)}
+              autoComplete="off"
+              required
+            />
+          </label>
+          <button disabled={busy || !canWrite}>Pair this display</button>
+        </form>
+      )}
+      {signedIn && durable && (
+        <SyncPanel
+          view={durable}
+          refresh={() => syncAction((current) => current.refresh())}
+          retry={(id) => syncAction((current) => current.retry(id))}
+          remove={(id) => syncAction((current) => current.remove(id))}
+          recover={() => syncAction((current) => current.recover())}
+          copyCredential={() =>
+            navigator.clipboard.writeText(client.reconnectCredential())
+          }
+        />
       )}
       {signedIn &&
         workspace &&

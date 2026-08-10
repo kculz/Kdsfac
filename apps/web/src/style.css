@@ -380,3 +380,28 @@ legend {
 .cashier-panel button {
   max-width: 100%;
 }
+
+.sync-panel {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid #34433c;
+}
+.sync-panel .ticket-actions {
+  justify-content: flex-start;
+}
+.sync-panel p {
+  margin: 10px 0;
+}
+.sync-panel article > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .sync-panel article {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sync-panel button {
+    max-width: 100%;
+  }
+}

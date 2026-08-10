@@ -155,6 +155,11 @@ export function ManagerSetup({
                   )
                 }
               >
+                {!outlets.some((outlet) => outlet.id === context.outlet.id) && (
+                  <option value={context.outlet.id}>
+                    {context.outlet.name}
+                  </option>
+                )}
                 {outlets.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}

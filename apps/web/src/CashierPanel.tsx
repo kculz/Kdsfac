@@ -6,7 +6,7 @@ import {
   type MenuItem,
   type SessionContext,
 } from "@kdsfac/contracts";
-import { ApiError } from "@kdsfac/sync-client";
+import { ApiError, type DurableView } from "@kdsfac/sync-client";
 type Request = (
   path: string,
   body?: unknown,
@@ -32,11 +32,19 @@ export function CashierPanel({
   context,
   request,
   onChanged,
+  command,
+  durableView,
 }: {
   menu: MenuItem[];
   context: SessionContext;
   request: Request;
   onChanged: () => Promise<void>;
+  command: (
+    path: string,
+    body: unknown,
+    key: string,
+  ) => Promise<{ result: unknown; provisional: boolean }>;
+  durableView: DurableView | null;
 }) {
   const permissions = context.principal.permissions,
     canWrite = context.server.canWrite && permissions.includes("orders.write");
@@ -51,6 +59,16 @@ export function CashierPanel({
     >([]),
     [selected, setSelected] = useState(""),
     [reason, setReason] = useState("");
+  useEffect(() => {
+    if (!durableView) return;
+    setOrders(durableView.orders);
+    if (saved && !dirty && !busy) {
+      const canonical = durableView.orders.find(
+        (order) => order.id === saved.id,
+      );
+      if (canonical && canonical.version >= saved.version) setSaved(canonical);
+    }
+  }, [durableView]);
   const locked =
     busy || !!pending || !canWrite || (!!saved && saved.status !== "draft");
   const currency = menu.find(
@@ -69,15 +87,18 @@ export function CashierPanel({
     setLines(next);
     setDirty(true);
   }
-  async function execute(command: Pending) {
+  async function execute(pendingCommand: Pending) {
     setBusy(true);
-    setPending(command);
+    setPending(pendingCommand);
     setMessage("");
     try {
-      const result = orderViewSchema.parse(
-        await request(command.path, command.body, command.key),
+      const outcome = await command(
+        pendingCommand.path,
+        pendingCommand.body,
+        pendingCommand.key,
       );
-      if (command.kind !== "cancel") {
+      const result = orderViewSchema.parse(outcome.result);
+      if (pendingCommand.kind !== "cancel") {
         setSaved(result);
         setDirty(false);
       } else {
@@ -86,15 +107,23 @@ export function CashierPanel({
         if (saved?.id === result.id) setSaved(result);
       }
       setPending(null);
-      await loadOrders();
-      await onChanged();
       setMessage(
-        command.kind === "save"
-          ? "Draft saved with current menu prices"
-          : command.kind === "submit"
-            ? "Order submitted to kitchen"
-            : "Order cancelled",
+        outcome.provisional
+          ? "Change queued on this display; awaiting server confirmation"
+          : pendingCommand.kind === "save"
+            ? "Draft saved with current menu prices"
+            : pendingCommand.kind === "submit"
+              ? "Order submitted to kitchen"
+              : "Order cancelled",
       );
+      // Confirmation describes the committed command. View-refresh failure must
+      // not erase it or make a successful command look uncertain.
+      try {
+        await loadOrders();
+        if (!durableView) await onChanged();
+      } catch {
+        setMessage((previous) => previous + " · view refresh pending");
+      }
     } catch (e) {
       setMessage((e as Error).message);
       if (e instanceof ApiError) setPending(null);
