@@ -1,3 +1,6 @@
+import { DomainError } from "@kdsfac/domain";
+import { sessionContextSchema } from "@kdsfac/contracts";
+import type { Principal } from "../identity/index.js";
 import { randomUUID } from "node:crypto";
 import type { Database } from "@kdsfac/database";
 import type {
@@ -11,6 +14,40 @@ export class TenancyService {
     private nodeId: string,
     private role: "edge" | "cloud",
   ) {}
+  async list(p: Principal) {
+    return this.db.rows(
+      "SELECT o.id,o.name FROM outlets o WHERE o.tenant_id=:tenant AND EXISTS(SELECT 1 FROM user_outlet_roles r WHERE r.tenant_id=o.tenant_id AND r.outlet_id=o.id AND r.user_id=:user) ORDER BY o.name,o.id",
+      { tenant: p.tenantId, user: p.actorId },
+    );
+  }
+  async context(principal: Principal) {
+    const [outlet] = await this.db.rows(
+      "SELECT o.id,o.name,a.authority_node_id,a.authority_epoch,a.mode FROM outlets o JOIN outlet_authorities a ON a.tenant_id=o.tenant_id AND a.outlet_id=o.id WHERE o.tenant_id=:tenant AND o.id=:outlet",
+      { tenant: principal.tenantId, outlet: principal.outletId },
+    );
+    if (!outlet)
+      throw new DomainError(
+        "OUTLET_UNAVAILABLE",
+        "Outlet authority is not configured",
+        503,
+      );
+    return sessionContextSchema.parse({
+      principal,
+      outlet: { id: outlet.id, name: outlet.name },
+      authority: {
+        nodeId: outlet.authority_node_id,
+        epoch: Number(outlet.authority_epoch),
+        mode: outlet.mode,
+      },
+      server: {
+        nodeId: this.nodeId,
+        role: this.role,
+        canWrite:
+          outlet.authority_node_id === this.nodeId &&
+          outlet.mode === `${this.role}_primary`,
+      },
+    });
+  }
   async create(ctx: CommandContext, name: string) {
     const p = ctx.principal,
       id = randomUUID();
