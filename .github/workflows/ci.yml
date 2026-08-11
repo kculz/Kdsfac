@@ -33,6 +33,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+      - run: pnpm test:storage
       - run: pnpm test:integration
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@v4

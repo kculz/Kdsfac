@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
+    "test:storage": "vitest run --config vitest.storage.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "db:migrate": "tsx packages/database/src/cli.ts migrate",
     "db:seed": "tsx packages/database/src/cli.ts seed",
