@@ -46,6 +46,82 @@ export class DeviceService {
     // Only the credential hash is persisted; receipts never include credentials.
     return { id, version: 1, stationIds: input.stationIds };
   }
+  async pairing(
+    ctx: CommandContext,
+    input: { id: string; name: string; code: string; stationIds: string[] },
+  ) {
+    const p = ctx.principal;
+    await this.stations.assertOwned(p, input.stationIds, ctx.tx);
+    const [row] = await this.db.rows(
+      `INSERT INTO device_pairings(id,tenant_id,outlet_id,name,code_hash,expires_at) VALUES (:id,:tenant,:outlet,:name,:hash,now()+interval '5 minutes') RETURNING expires_at`,
+      {
+        id: input.id,
+        tenant: p.tenantId,
+        outlet: p.outletId,
+        name: input.name,
+        hash: hashToken(input.code),
+      },
+      ctx.tx,
+    );
+    for (const station of input.stationIds)
+      await this.db.exec(
+        "INSERT INTO device_pairing_stations VALUES (:tenant,:outlet,:id,:station)",
+        { tenant: p.tenantId, outlet: p.outletId, id: input.id, station },
+        ctx.tx,
+      );
+    await this.commands.event(ctx, "device.pairing_created", input.id, 1, {
+      name: input.name,
+      stationIds: input.stationIds,
+      expiresAt: row!.expires_at,
+    });
+    return { id: input.id, name: input.name, expiresAt: row!.expires_at };
+  }
+  async claim(
+    ctx: CommandContext,
+    input: { code: string; credential: string },
+  ) {
+    const p = ctx.principal;
+    if (
+      !p.permissions.includes("kitchen.read") &&
+      !p.permissions.includes("orders.write")
+    )
+      throw new DomainError(
+        "NOT_AUTHORIZED",
+        "Display access is required",
+        403,
+      );
+    const [pairing] = await this.db.rows(
+      "SELECT id,name FROM device_pairings WHERE code_hash=:hash AND tenant_id=:tenant AND outlet_id=:outlet AND consumed_at IS NULL AND expires_at>now() FOR UPDATE",
+      { hash: hashToken(input.code), tenant: p.tenantId, outlet: p.outletId },
+      ctx.tx,
+    );
+    if (!pairing)
+      throw new DomainError(
+        "PAIRING_UNAVAILABLE",
+        "Pairing code is invalid, expired or already used",
+        403,
+      );
+    const stations = await this.db.rows(
+      "SELECT station_id FROM device_pairing_stations WHERE pairing_id=:id",
+      { id: pairing.id },
+      ctx.tx,
+    );
+    const device = await this.enroll(ctx, {
+      name: pairing.name,
+      credential: input.credential,
+      stationIds: stations.map((row) => row.station_id as string),
+    });
+    await this.db.exec(
+      "UPDATE device_pairings SET consumed_at=now(),device_id=:device WHERE id=:id",
+      { id: pairing.id, device: device.id },
+      ctx.tx,
+    );
+    await this.commands.event(ctx, "device.paired", device.id, 1, {
+      pairingId: pairing.id,
+      stationIds: device.stationIds,
+    });
+    return device;
+  }
   private async active(
     ctx: CommandContext,
     id: string,
