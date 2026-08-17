@@ -1,5 +1,10 @@
 import type { Database } from "@kdsfac/database";
-import type { CreateOrder, KitchenAction } from "@kdsfac/contracts";
+import {
+  orderViewSchema,
+  type OrderView,
+  type CreateOrder,
+  type KitchenAction,
+} from "@kdsfac/contracts";
 import { assertVersion, totalMinor, DomainError } from "@kdsfac/domain";
 import type { Principal } from "../identity/index.js";
 import type { CatalogService } from "../catalog/index.js";
@@ -15,14 +20,23 @@ export class OrderingService {
     private kitchen: KitchenService,
     private commands: CommandService,
   ) {}
-  async get(p: Principal, id: string, ctx?: CommandContext) {
+  async get(
+    p: Principal,
+    id: string,
+    ctx?: CommandContext,
+  ): Promise<OrderView> {
     const [order] = await this.db.rows(
-      'SELECT id,order_number AS "orderNumber",status,version,total_minor::float8 AS "totalMinor",currency,payment_status AS "paymentStatus" FROM orders WHERE id=:id AND tenant_id=:tenant AND outlet_id=:outlet',
+      'SELECT id,order_number AS "orderNumber",status,version,total_minor::float8 AS "totalMinor",currency,payment_status AS "paymentStatus",order_type AS type,payment_policy AS "paymentPolicy" FROM orders WHERE id=:id AND tenant_id=:tenant AND outlet_id=:outlet',
       { id, tenant: p.tenantId, outlet: p.outletId },
       ctx?.tx,
     );
     if (!order) throw new DomainError("NOT_FOUND", "Order unavailable", 404);
-    return order;
+    const items = await this.db.rows(
+      'SELECT id,menu_item_id AS "menuItemId",station_id AS "stationId",name,price_minor::float8 AS "priceMinor",quantity,notes FROM order_items WHERE order_id=:id AND tenant_id=:tenant AND outlet_id=:outlet ORDER BY id',
+      { id, tenant: p.tenantId, outlet: p.outletId },
+      ctx?.tx,
+    );
+    return orderViewSchema.parse({ ...order, items });
   }
   async list(p: Principal) {
     return this.db.rows(
@@ -77,6 +91,90 @@ export class OrderingService {
       status: "draft",
     });
     return this.get(p, input.id, ctx);
+  }
+  async amend(
+    ctx: CommandContext,
+    id: string,
+    input: { expectedVersion: number; items: CreateOrder["items"] },
+  ) {
+    const p = ctx.principal,
+      order = await this.get(p, id, ctx);
+    assertVersion(order.version, input.expectedVersion);
+    if (order.status !== "draft")
+      throw new DomainError(
+        "INVALID_TRANSITION",
+        "Only draft orders can be amended; submitted snapshots are immutable",
+      );
+    const lines = [];
+    for (const line of input.items) {
+      const menu = await this.catalog.priced(p, line.menuItemId, ctx.tx);
+      lines.push({
+        ...line,
+        name: menu.name,
+        price: Number(menu.price_minor),
+        currency: menu.currency,
+        stationId: menu.station_id,
+      });
+    }
+    const currency = lines[0]!.currency;
+    if (lines.some((line) => line.currency !== currency))
+      throw new DomainError(
+        "CURRENCY_MISMATCH",
+        "Use one currency per order",
+        422,
+      );
+    const total = totalMinor(lines);
+    await this.db.exec(
+      "DELETE FROM order_items WHERE tenant_id=:tenant AND outlet_id=:outlet AND order_id=:id",
+      { id, tenant: p.tenantId, outlet: p.outletId },
+      ctx.tx,
+    );
+    for (const line of lines)
+      await this.db.exec(
+        "INSERT INTO order_items(id,tenant_id,outlet_id,order_id,menu_item_id,station_id,name,price_minor,quantity,notes) VALUES (:id,:tenant,:outlet,:orderId,:menuItemId,:stationId,:name,:price,:quantity,:notes)",
+        { ...line, tenant: p.tenantId, outlet: p.outletId, orderId: id },
+        ctx.tx,
+      );
+    await this.db.exec(
+      "UPDATE orders SET total_minor=:total,currency=:currency,version=version+1,updated_at=now() WHERE id=:id",
+      { id, total, currency },
+      ctx.tx,
+    );
+    await this.commands.event(
+      ctx,
+      "order.amended",
+      id,
+      input.expectedVersion + 1,
+      { previousItems: order.items, items: lines, totalMinor: total, currency },
+    );
+    return this.get(p, id, ctx);
+  }
+  async cancel(
+    ctx: CommandContext,
+    id: string,
+    input: { expectedVersion: number; reason: string },
+  ) {
+    const order = await this.get(ctx.principal, id, ctx);
+    assertVersion(order.version, input.expectedVersion);
+    if (!["draft", "submitted"].includes(order.status))
+      throw new DomainError(
+        "INVALID_TRANSITION",
+        "Only draft or unstarted submitted orders can be cancelled",
+      );
+    await this.kitchen.cancel(ctx, id);
+    await this.db.exec(
+      "UPDATE orders SET status='cancelled',version=version+1,updated_at=now() WHERE id=:id",
+      { id },
+      ctx.tx,
+    );
+    await this.commands.event(
+      ctx,
+      "order.cancelled",
+      id,
+      input.expectedVersion + 1,
+      { reason: input.reason, previousStatus: order.status },
+    );
+    return this.get(ctx.principal, id, ctx);
   }
   async submit(ctx: CommandContext, id: string, expectedVersion: number) {
     const p = ctx.principal,
