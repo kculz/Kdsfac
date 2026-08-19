@@ -13,6 +13,15 @@ import type { Database } from "@kdsfac/database";
 import { DomainError } from "@kdsfac/domain";
 import {
   loginSchema,
+  createStationSchema,
+  updateStationSchema,
+  createMenuItemSchema,
+  updateMenuItemSchema,
+  createStaffSchema,
+  createPairingSchema,
+  claimPairingSchema,
+  amendOrderSchema,
+  cancelOrderSchema,
   createOutletSchema,
   createOrderSchema,
   versionSchema,
@@ -63,6 +72,10 @@ export function createApp(
     }
   });
   const router = express.Router();
+  router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   app.use("/api/v1", router);
   router.use(
     rateLimit({
@@ -107,7 +120,23 @@ export function createApp(
     await s.identity.logout(bearer(req));
     res.status(204).end();
   });
+  router.post("/auth/switch-outlet", async (req, res) => {
+    const input = z.object({ outletId: uuid }).strict().parse(req.body);
+    res.json(
+      await s.identity.switchOutlet(
+        res.locals.principal,
+        input.outletId,
+        bearer(req),
+      ),
+    );
+  });
+  router.get("/outlets", async (_req, res) =>
+    res.json(await s.tenancy.list(res.locals.principal)),
+  );
   router.get("/me", (_req, res) => res.json(res.locals.principal));
+  router.get("/context", async (_req, res) =>
+    res.json(await s.tenancy.context(res.locals.principal)),
+  );
   const principal = (res: Response, permission: string): Principal => {
     const p = res.locals.principal as Principal;
     permit(p, permission);
@@ -165,8 +194,104 @@ export function createApp(
         ),
       );
   });
-  router.get("/stations", async (_req, res) =>
-    res.json(await s.stations.list(principal(res, "devices.manage"))),
+  router.get("/stations", async (_req, res) => {
+    const p = res.locals.principal as Principal;
+    if (
+      !["devices.manage", "routing.manage", "catalog.manage"].some(
+        (permission) => p.permissions.includes(permission),
+      )
+    )
+      throw new DomainError(
+        "NOT_AUTHORIZED",
+        "Station configuration permission required",
+        403,
+      );
+    res.json(await s.stations.list(p));
+  });
+  router.post("/stations", async (req, res) => {
+    const p = principal(res, "routing.manage"),
+      input = createStationSchema.parse(req.body);
+    res
+      .status(201)
+      .json(
+        await command(req, res, p, "station.create", input, (ctx) =>
+          s.stations.create(ctx, input),
+        ),
+      );
+  });
+  router.patch("/stations/:id", async (req, res) => {
+    const p = principal(res, "routing.manage"),
+      id = uuid.parse(req.params.id),
+      input = updateStationSchema.parse(req.body);
+    res.json(
+      await command(req, res, p, "station.update", { id, ...input }, (ctx) =>
+        s.stations.update(ctx, id, input),
+      ),
+    );
+  });
+  router.get("/catalog/items", async (_req, res) =>
+    res.json(await s.catalog.menu(principal(res, "catalog.manage"), true)),
+  );
+  router.post("/menu/items", async (req, res) => {
+    const p = principal(res, "catalog.manage"),
+      input = createMenuItemSchema.parse(req.body);
+    res
+      .status(201)
+      .json(
+        await command(req, res, p, "menu.create", input, (ctx) =>
+          s.catalog.create(ctx, input),
+        ),
+      );
+  });
+  router.patch("/menu/items/:id", async (req, res) => {
+    const p = principal(res, "catalog.manage"),
+      id = uuid.parse(req.params.id),
+      input = updateMenuItemSchema.parse(req.body);
+    res.json(
+      await command(req, res, p, "menu.update", { id, ...input }, (ctx) =>
+        s.catalog.update(ctx, id, input),
+      ),
+    );
+  });
+  router.get("/staff", async (_req, res) =>
+    res.json(await s.staff.list(principal(res, "staff.manage"))),
+  );
+  router.post("/staff", async (req, res) => {
+    const p = principal(res, "staff.manage"),
+      input = createStaffSchema.parse(req.body);
+    res
+      .status(201)
+      .json(
+        await command(req, res, p, "staff.create", input, (ctx) =>
+          s.staff.create(ctx, input),
+        ),
+      );
+  });
+  router.post("/devices/pairing-codes", async (req, res) => {
+    const p = principal(res, "devices.manage"),
+      input = createPairingSchema.parse(req.body);
+    res
+      .status(201)
+      .json(
+        await command(req, res, p, "device.pairing.create", input, (ctx) =>
+          s.devices.pairing(ctx, input),
+        ),
+      );
+  });
+  router.post(
+    "/devices/pair",
+    rateLimit({ windowMs: 60000, limit: 10, legacyHeaders: false }),
+    async (req, res) => {
+      const p = res.locals.principal as Principal,
+        input = claimPairingSchema.parse(req.body);
+      res
+        .status(201)
+        .json(
+          await command(req, res, p, "device.pair", input, (ctx) =>
+            s.devices.claim(ctx, input),
+          ),
+        );
+    },
   );
   router.patch("/devices/:id/assignments", async (req, res) => {
     const p = principal(res, "devices.manage"),
@@ -222,6 +347,26 @@ export function createApp(
     res.json(
       await command(req, res, p, "order.submit", { id, ...input }, (ctx) =>
         s.ordering.submit(ctx, id, input.expectedVersion),
+      ),
+    );
+  });
+  router.post("/orders/:id/amend", async (req, res) => {
+    const p = principal(res, "orders.amend"),
+      id = uuid.parse(req.params.id),
+      input = amendOrderSchema.parse(req.body);
+    res.json(
+      await command(req, res, p, "order.amend", { id, ...input }, (ctx) =>
+        s.ordering.amend(ctx, id, input),
+      ),
+    );
+  });
+  router.post("/orders/:id/cancel", async (req, res) => {
+    const p = principal(res, "orders.cancel"),
+      id = uuid.parse(req.params.id),
+      input = cancelOrderSchema.parse(req.body);
+    res.json(
+      await command(req, res, p, "order.cancel", { id, ...input }, (ctx) =>
+        s.ordering.cancel(ctx, id, input),
       ),
     );
   });
