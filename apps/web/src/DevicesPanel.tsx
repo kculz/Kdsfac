@@ -11,7 +11,15 @@ type Request = (
   key?: string,
   method?: string,
 ) => Promise<unknown>;
-export function DevicesPanel({ request }: { request: Request }) {
+export function DevicesPanel({
+  request,
+  canWrite,
+  stationRevision = 0,
+}: {
+  request: Request;
+  canWrite: boolean;
+  stationRevision?: number;
+}) {
   const [devices, setDevices] = useState<Device[]>([]),
     [stations, setStations] = useState<Station[]>([]),
     [selected, setSelected] = useState(""),
@@ -30,6 +38,44 @@ export function DevicesPanel({ request }: { request: Request }) {
   useEffect(() => {
     void load().catch((e) => setMessage(e.message));
   }, []);
+  useEffect(() => {
+    if (stationRevision > 0)
+      void request("/stations")
+        .then((value) => setStations(stationSchema.array().parse(value)))
+        .catch((error) => setMessage(error.message));
+  }, [stationRevision]);
+  const [pairName, setPairName] = useState(""),
+    [pairStations, setPairStations] = useState<string[]>([]),
+    [pairCode, setPairCode] = useState(""),
+    [expires, setExpires] = useState("");
+  async function createPairing(event: React.SubmitEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const code = btoa(String.fromCharCode(...bytes))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+      const result = (await request(
+        "/devices/pairing-codes",
+        {
+          id: crypto.randomUUID(),
+          name: pairName,
+          stationIds: pairStations,
+          code,
+        },
+        crypto.randomUUID(),
+      )) as { expiresAt: string };
+      setPairCode(code);
+      setExpires(result.expiresAt);
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const current = devices.find((d) => d.id === selected);
   function choose(id: string) {
     setSelected(id);
@@ -81,16 +127,64 @@ export function DevicesPanel({ request }: { request: Request }) {
           Refresh devices
         </button>
       </div>
+      <form className="pairing-form" onSubmit={(e) => void createPairing(e)}>
+        <h3>Pair a new display</h3>
+        <label>
+          Display name
+          <input
+            value={pairName}
+            onChange={(e) => setPairName(e.target.value)}
+            maxLength={100}
+            required
+          />
+        </label>
+        <fieldset disabled={busy || !canWrite}>
+          <legend>New display stations</legend>
+          {stations.map((s) => (
+            <label className="station-choice" key={s.id}>
+              <input
+                type="checkbox"
+                checked={pairStations.includes(s.id)}
+                onChange={(e) =>
+                  setPairStations((ids) =>
+                    e.target.checked
+                      ? [...ids, s.id]
+                      : ids.filter((id) => id !== s.id),
+                  )
+                }
+              />
+              {s.name}
+            </label>
+          ))}
+        </fieldset>
+        <button disabled={busy || !canWrite || !pairStations.length}>
+          Generate pairing code
+        </button>
+        {pairCode && (
+          <div className="notice">
+            <p>
+              Enter this one-time code on the staff display before{" "}
+              {new Date(expires).toLocaleTimeString()}. Keep it private.
+            </p>
+            <output
+              aria-label="New display pairing code"
+              className="pairing-code"
+            >
+              {pairCode}
+            </output>
+          </div>
+        )}
+      </form>
       {devices.length === 0 ? (
         <p className="muted">
-          No displays enrolled yet. Use the manager enrollment API to register a
-          station display.
+          No displays enrolled yet. Generate a pairing code to register one.
         </p>
       ) : (
         <>
           <label>
             Display
             <select
+              aria-label="Display"
               value={selected}
               onChange={(e) => choose(e.target.value)}
               disabled={busy}
@@ -112,7 +206,7 @@ export function DevicesPanel({ request }: { request: Request }) {
               </p>
             ) : (
               <div className="device-controls">
-                <fieldset disabled={busy}>
+                <fieldset disabled={busy || !canWrite}>
                   <legend>Allowed stations</legend>
                   {stations.map((station) => (
                     <label className="station-choice" key={station.id}>
@@ -131,7 +225,7 @@ export function DevicesPanel({ request }: { request: Request }) {
                     </label>
                   ))}
                   <button
-                    disabled={!stationIds.length || busy}
+                    disabled={!stationIds.length || busy || !canWrite}
                     onClick={() => void update("assign")}
                   >
                     Save assignments
@@ -150,7 +244,7 @@ export function DevicesPanel({ request }: { request: Request }) {
                   </label>
                   <button
                     className="danger"
-                    disabled={busy || !reason.trim()}
+                    disabled={busy || !reason.trim() || !canWrite}
                     onClick={() => void update("revoke")}
                   >
                     Revoke display access
