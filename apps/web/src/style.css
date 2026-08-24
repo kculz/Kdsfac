@@ -264,3 +264,119 @@ legend {
     justify-content: flex-start;
   }
 }
+
+.session-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.outlet-context {
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  padding: 16px 0 24px;
+  color: #b3c0b9;
+  font-size: 13px;
+}
+.notice {
+  padding: 18px;
+  border: 1px solid #6b825d;
+  background: #192420;
+  border-radius: 8px;
+  line-height: 1.6;
+  color: #e8eeed;
+}
+@media (max-width: 720px) {
+  .session-controls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .outlet-context {
+    flex-direction: column;
+    gap: 6px;
+  }
+}
+
+.manager-setup {
+  border-top: 1px solid #34433c;
+  padding-top: 24px;
+  margin-top: 36px;
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.setup-grid form {
+  max-width: none;
+}
+.setup-grid h3,
+.pairing-form h3 {
+  margin-bottom: 20px;
+}
+.field-row {
+  display: flex;
+  gap: 12px;
+}
+.field-row > label {
+  flex: 1;
+  min-width: 0;
+}
+.staff-list {
+  padding-left: 16px;
+  font-size: 12px;
+  color: #b3c0b9;
+}
+.staff-list span {
+  color: #b9ee6a;
+}
+.pairing-form {
+  margin: 24px 0;
+  max-width: 600px;
+}
+.pairing-form fieldset {
+  margin-bottom: 16px;
+}
+.pairing-code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  font-size: 16px;
+  user-select: all;
+}
+@media (max-width: 720px) {
+  .setup-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.basket,
+.order-history {
+  margin-top: 24px;
+  border-top: 1px solid #34433c;
+  padding-top: 20px;
+}
+.basket-line {
+  padding: 16px 0;
+  border-bottom: 1px solid #34433c;
+}
+.basket-line strong {
+  display: block;
+  margin-bottom: 12px;
+}
+.basket > .ticket-actions {
+  margin-top: 16px;
+  justify-content: flex-start;
+}
+.cancel-order {
+  margin-top: 16px;
+}
+.order-history > label {
+  margin-top: 16px;
+}
+.cashier-panel {
+  min-width: 0;
+}
+.cashier-panel button {
+  max-width: 100%;
+}
