@@ -1,3 +1,5 @@
+import { ApiClient } from "../../packages/sync-client/src/api-client.js";
+import { sessionContextSchema } from "../../packages/contracts/src/index.js";
 import { readFile } from "node:fs/promises";
 import { services } from "../../apps/api/src/bootstrap/services.js";
 import { createServer } from "node:http";
@@ -156,7 +158,11 @@ describe("PostgreSQL foundation vertical slice", () => {
       (await db.rows("SELECT name FROM schema_migrations ORDER BY name")).map(
         (row) => row.name,
       ),
-    ).toEqual(["001-foundation", "002-kitchen-device-controls"]);
+    ).toEqual([
+      "001-foundation",
+      "002-kitchen-device-controls",
+      "003-outlet-operations",
+    ]);
     const permissions = (await get("/me")).body.permissions;
     expect(permissions).toContain("kitchen.start");
     expect(permissions).toContain("kitchen.recall");
@@ -184,7 +190,11 @@ describe("PostgreSQL foundation vertical slice", () => {
             "SELECT name FROM schema_migrations ORDER BY name",
           )
         ).map((row) => row.name),
-      ).toEqual(["001-foundation", "002-kitchen-device-controls"]);
+      ).toEqual([
+        "001-foundation",
+        "002-kitchen-device-controls",
+        "003-outlet-operations",
+      ]);
       await seed(isolated, password);
       expect(await isolated.rows("SELECT id FROM menu_items")).toHaveLength(1);
     } finally {
@@ -990,6 +1000,122 @@ describe("PostgreSQL foundation vertical slice", () => {
     );
     expect(stored!.version).toBe(1);
     expect(stored!.status).toBe("queued");
+  });
+
+  it("returns a scoped context without requiring cashier or kitchen permissions", async () => {
+    const result = await get("/context");
+    expect(result.status).toBe(200);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    const context = sessionContextSchema.parse(result.body);
+    expect(context.outlet.id).toBe(seedIds.outlet);
+    expect(context.principal.tenantId).toBe(seedIds.tenant);
+    expect(context.server.canWrite).toBe(true);
+    const login = await request(app).post("/api/v1/auth/login").send({
+      tenantId: seedIds.tenant,
+      outletId: seedIds.outlet,
+      email: "cook@kdsfac.local",
+      password,
+    });
+    expect(login.status).toBe(200);
+    const kitchen = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${login.body.accessToken}`)
+      .set("X-Device-Token", deviceCredential);
+    expect(kitchen.status).toBe(200);
+    expect(kitchen.body.principal.permissions).not.toContain("orders.read");
+    expect(kitchen.body.principal.deviceId).toBeDefined();
+    expect(kitchen.body.principal.stationIds).toEqual([seedIds.station]);
+    const forged = await request(app)
+      .get("/api/v1/context")
+      .query({ outletId: randomUUID(), tenantId: randomUUID() })
+      .set("Authorization", `Bearer ${access}`);
+    expect(forged.body.outlet.id).toBe(seedIds.outlet);
+  });
+  it("reports changed authority metadata without promoting the connected server", async () => {
+    const before = await get("/context");
+    try {
+      await db.exec(
+        "UPDATE outlet_authorities SET authority_epoch=12,authority_node_id='outlet-edge-001',mode='edge_primary' WHERE outlet_id=:id",
+        { id: seedIds.outlet },
+      );
+      const result = await get("/context");
+      expect(result.body.authority).toEqual({
+        epoch: 12,
+        nodeId: "outlet-edge-001",
+        mode: "edge_primary",
+      });
+      expect(result.body.server.canWrite).toBe(false);
+    } finally {
+      await db.exec(
+        "UPDATE outlet_authorities SET authority_epoch=:epoch,authority_node_id=:node,mode=:mode WHERE outlet_id=:id",
+        {
+          id: seedIds.outlet,
+          epoch: before.body.authority.epoch,
+          node: before.body.authority.nodeId,
+          mode: before.body.authority.mode,
+        },
+      );
+    }
+  });
+  it("refreshes a real expired session and signs out through the shared online client", async () => {
+    let lastToken = "";
+    let latestRefresh = "";
+    let refreshes = 0;
+    const fetcher: typeof fetch = async (input, options) => {
+      const path = String(input),
+        headers = new Headers(options?.headers),
+        authorization = headers.get("Authorization");
+      if (authorization) lastToken = authorization.slice(7);
+      const result = await fetch(new URL(path, socketUrl), options);
+      if (path.endsWith("/auth/refresh")) {
+        refreshes++;
+        const data = await result.clone().json();
+        latestRefresh = data.refreshToken;
+      }
+      return result;
+    };
+    const client = new ApiClient(fetcher);
+    await client.login({
+      tenantId: seedIds.tenant,
+      outletId: seedIds.outlet,
+      email: "owner@kdsfac.local",
+      password,
+    });
+    const initial = await client.workspace();
+    expect(initial.menu).toHaveLength(1);
+    expect(initial.context.outlet.id).toBe(seedIds.outlet);
+    const oldToken = lastToken;
+    await db.exec(
+      "UPDATE refresh_sessions SET access_expires_at=now()-interval '1 second' WHERE access_hash=:hash",
+      { hash: hashToken(oldToken) },
+    );
+    const recovered = await client.workspace();
+    expect(recovered.context.principal.actorId).toBe(seedIds.user);
+    expect(refreshes).toBe(1);
+    expect(lastToken).not.toBe(oldToken);
+    const input = order(),
+      created = (await client.request("/orders", input, randomUUID())) as {
+        id: string;
+        totalMinor: number;
+      };
+    expect(created.id).toBe(input.id);
+    expect(created.totalMinor).toBe(1700);
+    const activeToken = lastToken;
+    await client.logout();
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/me")
+          .set("Authorization", `Bearer ${activeToken}`)
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post("/api/v1/auth/refresh")
+          .send({ refreshToken: latestRefresh })
+      ).status,
+    ).toBe(401);
   });
   it("rotates refresh sessions and revokes the previous access token", async () => {
     const result = await request(app)
