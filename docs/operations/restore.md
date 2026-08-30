@@ -17,3 +17,7 @@ Before switching an outlet to a restored database, fence its former writer and o
 ## Migration 002 reversal
 
 The migration runner applies the ordered manifest transactionally under a PostgreSQL advisory lock. Startup and readiness reject incomplete migration sets. Migration 002 only adds nullable timestamps, defaulted device metadata and permissions; rollback to the older application can leave those additions in place. Do not drop columns or revoke granted permissions while the new server/client version remains active. A destructive schema reversal still requires the verified backup procedure above.
+
+## Migration 003
+
+Migration 003 is additive: station versions, ticket cancellation timestamps, pairing tables and permission grants. Apply it before the updated API. A rollback to older application code is unsafe once queued cancellations exist, because older board queries do not filter cancelled_at; use a forward fix or a verified restore/fenced recovery. Do not drop pairing or business-history records while clients still depend on their receipts.
