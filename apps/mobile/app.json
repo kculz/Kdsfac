@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "KDSFAC",
+    "slug": "kdsfac",
+    "scheme": "kdsfac",
+    "version": "0.1.0",
+    "plugins": ["expo-router"]
+  }
+}
