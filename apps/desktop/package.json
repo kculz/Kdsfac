@@ -2,5 +2,21 @@
   "name": "@kdsfac/desktop",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "electron": "45.2.3",
+    "esbuild": "0.27.3"
+  },
+  "main": "dist/main.mjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "node start.mjs"
+  },
+  "dependencies": {
+    "@kdsfac/contracts": "workspace:*",
+    "@kdsfac/client-data": "workspace:*",
+    "@kdsfac/sync-client": "workspace:*",
+    "zod": "4.6.7"
+  }
 }

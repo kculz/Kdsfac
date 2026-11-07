@@ -22,24 +22,27 @@
     "db:rollback": "tsx packages/database/src/cli.ts rollback",
     "infra:up": "docker compose -f infrastructure/docker/compose.yaml up -d",
     "infra:down": "docker compose -f infrastructure/docker/compose.yaml down",
-    "test:e2e": "tsx tests/e2e/online-console.mts"
+    "test:e2e": "tsx tests/e2e/online-console.mts",
+    "dev:desktop": "pnpm --filter @kdsfac/desktop build && pnpm --filter @kdsfac/desktop start",
+    "test:desktop": "pnpm --filter @kdsfac/desktop build && tsx tests/desktop/runtime.mts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "24.10.9",
     "@types/express": "5.0.6",
+    "@types/node": "24.10.9",
     "@types/supertest": "6.0.3",
+    "electron": "45.2.3",
     "eslint": "10.14.0",
-    "typescript-eslint": "8.72.1",
+    "playwright-core": "1.65.0",
     "prettier": "3.8.1",
+    "socket.io-client": "4.8.4",
     "supertest": "7.2.2",
     "tsx": "4.23.15",
     "turbo": "2.8.1",
     "typescript": "5.9.3",
-    "vitest": "4.0.18",
-    "socket.io-client": "4.8.4",
-    "playwright-core": "1.65.0",
-    "vite": "8.3.6"
+    "typescript-eslint": "8.72.1",
+    "vite": "8.3.6",
+    "vitest": "4.0.18"
   },
   "dependencies": {
     "dotenv": "17.2.3"
