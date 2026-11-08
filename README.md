@@ -1,6 +1,6 @@
 # KDSFAC
 
-Standalone kitchen operations foundation based on [the development blueprint](KDSFAC_DEVELOPMENT_FOUNDATION.md). Phase 0 delivers a runnable API/database vertical slice and an online React development console. It has no external POS runtime or database dependency.
+Standalone kitchen operations foundation based on [the development blueprint](KDSFAC_DEVELOPMENT_FOUNDATION.md). Phase 0 delivers a runnable API/database vertical slice and a React development console with durable commands for enrolled displays. It has no external POS runtime or database dependency.
 
 See [development phases and exit checks](docs/DEVELOPMENT_PHASES.md) for the current milestone and implementation order.
 
@@ -21,7 +21,7 @@ pnpm dev:api
 pnpm dev:web
 ```
 
-Set `SEED_PASSWORD` in `.env` before seeding. The seed uses `owner@kdsfac.local`, tenant `10000000-0000-4000-8000-000000000001`, outlet `10000000-0000-4000-8000-000000000002`. Log into http://localhost:5173 with that password. Add menu items to the basket, save the draft and submit it. Open a second browser window, then start preparation, bump the ticket and recall it for rework. Managers can also select a registered display, change its allowed stations or revoke its credential with a reason. The console polls authoritative ticket views every three seconds. It is an online development tool, not an offline installed KDS. Access tokens refresh automatically while the session remains valid. Sign out ends the server session and clears the visible workspace. Tokens and display credentials remain memory-only, so reload requires signing in again.
+Set `SEED_PASSWORD` in `.env` before seeding. The seed uses `owner@kdsfac.local`, tenant `10000000-0000-4000-8000-000000000001`, outlet `10000000-0000-4000-8000-000000000002`. Log into http://localhost:5173 with that password. Add menu items to the basket, save the draft and submit it. Open a second browser window, then start preparation, bump the ticket and recall it for rework. Managers can also select a registered display, change its allowed stations or revoke its credential with a reason. The console polls authoritative ticket views every three seconds. Enrolled displays queue order/kitchen commands while the authenticated app is disconnected; installed KDS clients remain a separate milestone. Access tokens refresh automatically while the session remains valid. Sign out ends the server session and clears the visible workspace. Tokens and display credentials remain memory-only, so reload requires signing in again.
 
 The API listens at http://localhost:4000. `/health/live` checks process health; `/health/ready` checks database access and every required migration. PostgreSQL and Redis are bound to loopback. Redis is reserved for future multi-process fan-out.
 
@@ -65,7 +65,7 @@ Apply `pnpm db:migrate` before restarting the API. Migration `003-outlet-operati
 5. Build an order with quantities and notes, **Save draft**, then **Submit order**. Saved drafts can be reopened and amended using current menu prices. A submitted order's snapshots remain unchanged by later catalog edits.
 6. Select a recent draft/queued order and supply a cancellation reason. Cancellation after preparation begins is rejected. Payment and historical line records remain intact.
 
-The cashier preserves an uncertain command in memory for **Retry same command**. Do not interpret this as browser-restart/offline durability; that is the next milestone. After a browser reload, reconnect through the supported login/pairing path.
+Unenrolled sessions preserve an uncertain command in memory for **Retry same command**. Enrolled sessions instead persist their journal in IndexedDB and show explicit synchronization status. After a browser reload, sign in with the same display credential to recover that journal.
 
 ## Quality checks
 
@@ -75,6 +75,8 @@ pnpm lint
 pnpm typecheck
 pnpm build
 pnpm test
+# IndexedDB storage acceptance (requires Chrome):
+pnpm test:storage
 # With Google Chrome installed, use the same disposable test DB:
 # TEST_DATABASE_URL=postgres://user:password@localhost:5432/kdsfac_test pnpm test:e2e
 # Create a fresh disposable PostgreSQL DB, for example kdsfac_test:
@@ -85,8 +87,22 @@ Integration tests require a fresh database ending in `_test`; do not point them 
 
 ## Scope and next steps
 
-Implemented: strict workspace tooling, shared Zod contracts, eighteen ADRs, SQL migration through Sequelize, reproducible seed, scoped permissions, hashed rotating sessions, authority fencing, outlet creation, manager device enrollment, server-priced order snapshots, station tickets, versioned start/bump/recall actions and display assignment/revocation, transactional success/rejection receipts, audit/events/outbox, durable pulls, authenticated socket hints, real PostgreSQL tests and CI.
+Implemented: strict workspace tooling, shared Zod contracts, twenty-one ADRs, SQL migration through Sequelize, reproducible seed, scoped permissions, hashed rotating sessions, authority fencing, outlet creation, manager device enrollment, server-priced order snapshots, station tickets, versioned start/bump/recall actions and display assignment/revocation, transactional success/rejection receipts, audit/events/outbox, durable pulls, scoped snapshots, IndexedDB journals/provisional views, persistent conflict recovery, authenticated socket hints, real PostgreSQL tests and CI.
 
-Reserved boundaries: Electron, Expo and edge packaging. Desktop/mobile source sketches are intentionally outside build/typecheck until supported native runtimes are installed and validated in P1. NativeWind v4 and Tailwind v3 belong to the future native client; the web console uses Tailwind v4. Shared interfaces define client storage/queue and payment/printing extensions without pretending these adapters are implemented.
+Desktop: runnable Electron kitchen client with a bundled local renderer, main-process SQLite journal and opt-in protected display credentials; see [desktop setup](apps/desktop/README.md). The desktop participates in build/typecheck. Expo/mobile and edge packaging remain reserved boundaries. NativeWind v4 and Tailwind v3 belong to the future native client; the web console uses Tailwind v4. Browser IndexedDB and desktop SQLite adapters are implemented; mobile SQLite, payment and printing extensions remain separate work.
 
-Remaining before Phase 0 can be called fully complete: installed client runtime setup and physical-device verification. Two authenticated Socket.IO clients and cursor recovery are covered by integration tests. Remaining P1/P2 work includes persistent Dexie/SQLite adapters, sync push/snapshot and conflict UI, offline fault tests, edge replication, inventory and operational recovery drills. No production-readiness or eight-hour offline guarantee is claimed.
+Remaining before Phase 0 can be called fully complete: installed client runtime setup and physical-device verification. Two authenticated Socket.IO clients and cursor recovery are covered by integration tests. Remaining P1/P2 work includes mobile SQLite/secure storage, bounded offline staff identity, signed desktop distribution, physical-device/offline validation, edge replication, inventory and operational recovery drills. No production-readiness or eight-hour offline guarantee is claimed.
+
+## P1-C: durable browser synchronization
+
+Enrolled devices can use `POST /api/v1/sync/push` with `{protocolVersion:1,operation}` and their live bearer/device credentials. The operation carries its original ID, outlet/device IDs, authority epoch, client sequence, timestamp, command type, aggregate ID, expected version and payload. Order create/submit/amend/cancel and kitchen item start/bump/recall share the existing REST command receipt records. Retry uncertain outcomes with the exact same operation. Explicit business outcomes are `applied`, `already_applied`, `rejected` or `needs_resolution`; HTTP failures do not acknowledge a queued command.
+
+`GET /api/v1/sync/snapshot` returns a consistent scoped view and cursor. It contains the active menu and summaries and full details for the latest 100 orders for `orders.read`, and permitted station tickets for `kitchen.read`. Kitchen-only users need an enrolled device and receive no outlet-wide event data. A future pull cursor returns `SYNC_SNAPSHOT_REQUIRED` for explicit snapshot recovery. See [ADR 019](docs/adr/019-versioned-device-sync-and-scoped-snapshots.md) and [OpenAPI](docs/openapi/v1.json) for envelope and recovery rules.
+
+Sign in with an enrolled display credential, or claim a manager-approved pairing code in the console. **Display synchronization** then shows its persistent queue. Use **Copy reconnect credential** to privately retain the credential needed after a reload; tokens and credentials themselves remain memory-only.
+
+With the authenticated app open, disconnect and create/amend/submit/cancel an order or start/bump/recall a ticket. Changes are saved before sending and appear as provisional. Cached prices are estimates until the server accepts them. An offline submitted draft creates no authoritative kitchen tickets until accepted. Reconnection retries the unchanged operations automatically; **Sync now** also retries uncertain outcomes.
+
+Conflicts remain visible across reloads and pause dependent commands. **Retry original command** preserves its original version/epoch/ID. **Reload server view** refreshes canonical data without discarding the queue. **Remove from local queue** removes a known rejection/conflict and does not undo server history. Unknown outcomes must reconcile before removal. Cursor recovery preserves pending work.
+
+Restarting the browser retains its IndexedDB journal; sign in with the same user/outlet/display credential to recover it. Fresh authentication requires connectivity, and browser site-data clearing/eviction removes local data. Fully offline startup and installed-client secure credentials are P1-D work. See [ADR 020](docs/adr/020-browser-journal-and-recovery.md).

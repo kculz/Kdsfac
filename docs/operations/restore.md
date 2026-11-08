@@ -21,3 +21,9 @@ The migration runner applies the ordered manifest transactionally under a Postgr
 ## Migration 003
 
 Migration 003 is additive: station versions, ticket cancellation timestamps, pairing tables and permission grants. Apply it before the updated API. A rollback to older application code is unsafe once queued cancellations exist, because older board queries do not filter cancelled_at; use a forward fix or a verified restore/fenced recovery. Do not drop pairing or business-history records while clients still depend on their receipts.
+
+## Browser journal recovery
+
+A restored stream can be behind a browser cursor. The enrolled console handles `SYNC_SNAPSHOT_REQUIRED` by loading an authenticated scoped snapshot and resetting only its view/cursor. Pending operations and conflict receipts remain intact. **Reload server view** provides the same recovery under the synchronization lock. Neither path rebases an operation to a new version/epoch or changes its ID.
+
+An old-epoch command after fencing remains a visible conflict. Review its business outcome before explicitly retrying the original command or removing a known rejection from the local queue. Removing a local entry does not undo server history. Do not clear browser site data as cursor recovery: doing so removes unsent work. Reopening a retained journal requires the original user/outlet/display credential and fresh authentication; native offline identity and a full operational restore drill remain separate P1-D/pilot gates.
