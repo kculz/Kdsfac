@@ -13,23 +13,38 @@ import type { Database } from "@kdsfac/database";
 import { DomainError } from "@kdsfac/domain";
 import {
   loginSchema,
+  managerLoginSchema,
+  managerSelectWorkspaceSchema,
   syncPushSchema,
   createStationSchema,
   updateStationSchema,
   createMenuItemSchema,
   updateMenuItemSchema,
   createStaffSchema,
+  updateStaffSchema,
+  createInventoryItemSchema,
+  updateInventoryItemSchema,
+  adjustInventoryStockSchema,
+  planTierSchema,
+  billingCycleSchema,
+  platformPricingSchema,
+  tenantPlanInputSchema,
   createPairingSchema,
   claimPairingSchema,
+  createDeviceActivationSchema,
+  deviceActivationKeySchema,
   amendOrderSchema,
   cancelOrderSchema,
   createOutletSchema,
+  updateOutletSchema,
   createOrderSchema,
   versionSchema,
   enrollSchema,
   kitchenActionSchema,
   deviceAssignmentsSchema,
   revokeDeviceSchema,
+  configureStationPrinterSchema,
+  completePrintJobSchema,
   uuid,
 } from "@kdsfac/contracts";
 import { log } from "@kdsfac/observability";
@@ -37,12 +52,45 @@ import { permit, type Principal } from "../modules/identity/index.js";
 import { SynchronizationProtocol } from "../bootstrap/synchronization.js";
 import { services } from "../bootstrap/services.js";
 import type { CommandContext } from "../modules/synchronization/index.js";
+import { PlatformAdminIdentityService } from "../modules/platform-admin/identity.js";
+import {
+  EmailService,
+  type EmailSender,
+  type SmtpConfig,
+} from "../modules/notifications/email.js";
 export function createApp(
   db: Database,
-  config: { nodeId: string; role: "edge" | "cloud"; origin: string },
-): { app: Express; identity: ReturnType<typeof services>["identity"] } {
+  config: {
+    nodeId: string;
+    role: "edge" | "cloud";
+    origin: string | string[];
+    platformMfaKey?: string;
+    smtp?: SmtpConfig;
+    emailService?: EmailSender;
+    environment?: "development" | "test" | "production";
+  },
+): {
+  app: Express;
+  identity: ReturnType<typeof services>["identity"];
+  emailService: EmailSender;
+} {
   const app = express(),
-    s = services(db, config.nodeId, config.role);
+    s = services(db, config.nodeId, config.role),
+    environment = config.environment ?? "development",
+    emailService =
+      config.emailService ??
+      new EmailService(
+        config.smtp ?? { port: 587, secure: false },
+        environment,
+      ),
+    platformIdentity = new PlatformAdminIdentityService(
+      db,
+      config.platformMfaKey,
+      config.nodeId,
+      config.role,
+      emailService,
+      environment,
+    );
   app.disable("x-powered-by");
   app.use(
     helmet(),
@@ -101,6 +149,32 @@ export function createApp(
     async (req, res) =>
       res.json(await s.identity.login(loginSchema.parse(req.body))),
   );
+  router.post(
+    "/manager/auth/login",
+    rateLimit({ windowMs: 60000, limit: 10, legacyHeaders: false }),
+    async (req, res) =>
+      res.json(
+        await s.identity.loginByEmail(managerLoginSchema.parse(req.body)),
+      ),
+  );
+  router.post(
+    "/manager/auth/select-workspace",
+    rateLimit({ windowMs: 60000, limit: 10, legacyHeaders: false }),
+    async (req, res) =>
+      res.json(
+        await s.identity.selectWorkspace(
+          managerSelectWorkspaceSchema.parse(req.body),
+        ),
+      ),
+  );
+  router.post(
+    "/devices/activate",
+    rateLimit({ windowMs: 60000, limit: 10, legacyHeaders: false }),
+    async (req, res) => {
+      const { key } = deviceActivationKeySchema.parse(req.body);
+      res.json(await s.devices.activate(key, res.locals.requestId));
+    },
+  );
   router.post("/auth/refresh", async (req, res) =>
     res.json(
       await s.identity.refresh(
@@ -111,6 +185,201 @@ export function createApp(
       ),
     ),
   );
+  router.get("/public/pricing", async (_req, res) =>
+    res.json(await platformIdentity.getPricing()),
+  );
+  router.post(
+    "/public/tenant-registrations",
+    rateLimit({ windowMs: 60000, limit: 5, legacyHeaders: false }),
+    async (req, res) => {
+      const input = z
+        .object({
+          tenantName: z.string().trim().min(1).max(100),
+          outletName: z
+            .string()
+            .trim()
+            .max(100)
+            .optional()
+            .transform((v) => (v && v.length > 0 ? v : "Main Outlet")),
+          ownerEmail: z.email().max(254),
+          ownerPassword: z.string().min(12).max(256),
+          country: z.string().trim().min(2).max(100),
+          region: z.string().trim().max(100).optional(),
+          phone: z
+            .string()
+            .trim()
+            .regex(/^\+[1-9]\d{7,14}$/, "Use an international phone number")
+            .optional(),
+          planTier: planTierSchema.optional(),
+          billingCycle: billingCycleSchema.optional(),
+          extraUsers: z.number().int().min(0).max(500).optional(),
+          extraScreens: z.number().int().min(0).max(500).optional(),
+          extraOutlets: z.number().int().min(0).max(200).optional(),
+        })
+        .strict()
+        .parse(req.body);
+      res
+        .status(201)
+        .json(
+          await platformIdentity.registerTenant(res.locals.requestId, input),
+        );
+    },
+  );
+  const platformRouter = express.Router();
+  platformRouter.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  platformRouter.post(
+    "/auth/login",
+    rateLimit({ windowMs: 60000, limit: 5, legacyHeaders: false }),
+    async (req, res) => {
+      const input = z
+        .object({
+          email: z.email().max(254),
+          password: z.string().min(1).max(256),
+        })
+        .strict()
+        .parse(req.body);
+      res.json(await platformIdentity.beginLogin(input, res.locals.requestId));
+    },
+  );
+  platformRouter.post(
+    "/auth/email-otp",
+    rateLimit({ windowMs: 60000, limit: 3, legacyHeaders: false }),
+    async (req, res) => {
+      const { challengeToken } = z
+        .object({ challengeToken: z.string().min(32).max(128) })
+        .strict()
+        .parse(req.body);
+      res.json(
+        await platformIdentity.sendEmailOtp(
+          challengeToken,
+          res.locals.requestId,
+        ),
+      );
+    },
+  );
+  platformRouter.post(
+    "/auth/verify",
+    rateLimit({ windowMs: 60000, limit: 5, legacyHeaders: false }),
+    async (req, res) => {
+      const input = z
+        .object({
+          challengeToken: z.string().min(32).max(128),
+          method: z.enum(["authenticator", "email"]),
+          code: z.string().regex(/^\d{6}$/),
+        })
+        .strict()
+        .parse(req.body);
+      res.json(await platformIdentity.verifyLogin(input, res.locals.requestId));
+    },
+  );
+  platformRouter.post("/auth/refresh", async (req, res) =>
+    res.json(
+      await platformIdentity.refresh(
+        z
+          .object({ refreshToken: z.string().min(32).max(128) })
+          .strict()
+          .parse(req.body).refreshToken,
+        res.locals.requestId,
+      ),
+    ),
+  );
+  platformRouter.use(async (req, res, next) => {
+    try {
+      const value = req.get("Authorization");
+      if (!value?.startsWith("Bearer "))
+        throw new DomainError("NOT_AUTHORIZED", "Bearer token required", 401);
+      res.locals.platformAdmin = await platformIdentity.authenticate(
+        value.slice(7),
+      );
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
+  platformRouter.post("/auth/logout", async (req, res) => {
+    const value = req.get("Authorization")!;
+    await platformIdentity.logout(value.slice(7), res.locals.requestId);
+    res.status(204).end();
+  });
+  platformRouter.get("/auth/me", (_req, res) =>
+    res.json(res.locals.platformAdmin),
+  );
+  platformRouter.get("/pricing", async (_req, res) =>
+    res.json(await platformIdentity.getPricing()),
+  );
+  platformRouter.put("/pricing", async (req, res) => {
+    const input = platformPricingSchema.parse(req.body);
+    const admin = res.locals.platformAdmin as { id: string };
+    res.json(
+      await platformIdentity.updatePricing(
+        admin.id,
+        res.locals.requestId,
+        input,
+      ),
+    );
+  });
+  platformRouter.get("/tenants", async (_req, res) =>
+    res.json(await platformIdentity.tenants()),
+  );
+  platformRouter.post("/tenants/:tenantId/activate", async (req, res) => {
+    const tenantId = uuid.parse(req.params.tenantId);
+    const admin = res.locals.platformAdmin as { id: string };
+    res.json(
+      await platformIdentity.activateTenant(
+        admin.id,
+        res.locals.requestId,
+        tenantId,
+      ),
+    );
+  });
+  platformRouter.patch("/tenants/:tenantId/plan", async (req, res) => {
+    const tenantId = uuid.parse(req.params.tenantId);
+    const input = tenantPlanInputSchema.parse(req.body);
+    const admin = res.locals.platformAdmin as { id: string };
+    res.json(
+      await platformIdentity.updateTenantPlan(
+        admin.id,
+        res.locals.requestId,
+        tenantId,
+        input,
+      ),
+    );
+  });
+  platformRouter.post("/tenants", async (req, res) => {
+    const input = z
+      .object({
+        tenantName: z.string().trim().min(1).max(100),
+        outletName: z
+          .string()
+          .trim()
+          .max(100)
+          .optional()
+          .transform((v) => (v && v.length > 0 ? v : "Main Outlet")),
+        ownerEmail: z.email().max(254),
+        ownerPassword: z.string().min(12).max(256),
+        planTier: planTierSchema.optional(),
+        billingCycle: billingCycleSchema.optional(),
+        extraUsers: z.number().int().min(0).max(500).optional(),
+        extraScreens: z.number().int().min(0).max(500).optional(),
+        extraOutlets: z.number().int().min(0).max(200).optional(),
+      })
+      .strict()
+      .parse(req.body);
+    const admin = res.locals.platformAdmin as { id: string };
+    res
+      .status(201)
+      .json(
+        await platformIdentity.createTenant(
+          admin.id,
+          res.locals.requestId,
+          input,
+        ),
+      );
+  });
+  router.use("/platform", platformRouter);
   router.use(async (req, res, next) => {
     res.locals.principal = await s.identity.authenticate(
       bearer(req),
@@ -171,13 +440,24 @@ export function createApp(
   router.post("/outlets", async (req, res) => {
     const p = principal(res, "outlets.create"),
       input = createOutletSchema.parse(req.body);
+    await s.tenancy.assertCapacity(p.tenantId, "outlets");
     res
       .status(201)
       .json(
         await command(req, res, p, "outlet.create", input, (ctx) =>
-          s.tenancy.create(ctx, input.name),
+          s.tenancy.create(ctx, input),
         ),
       );
+  });
+  router.patch("/outlets/:id", async (req, res) => {
+    const p = principal(res, "outlets.create"),
+      id = uuid.parse(req.params.id),
+      input = updateOutletSchema.parse(req.body);
+    res.json(
+      await command(req, res, p, "outlet.update", { id, ...input }, (ctx) =>
+        s.tenancy.update(ctx, id, input),
+      ),
+    );
   });
   router.get("/menu/items", async (_req, res) =>
     res.json(await s.catalog.menu(principal(res, "orders.read"))),
@@ -196,12 +476,29 @@ export function createApp(
         ),
       );
   });
+  router.post("/devices/activation-keys", async (req, res) => {
+    const p = principal(res, "devices.manage"),
+      input = createDeviceActivationSchema.parse(req.body);
+    if (!input.deviceId) {
+      await s.tenancy.assertCapacity(p.tenantId, "screens");
+    }
+    res
+      .status(201)
+      .json(
+        await command(req, res, p, "device.activation.create", input, (ctx) =>
+          s.devices.createActivation(ctx, input),
+        ),
+      );
+  });
   router.get("/stations", async (_req, res) => {
     const p = res.locals.principal as Principal;
     if (
-      !["devices.manage", "routing.manage", "catalog.manage"].some(
-        (permission) => p.permissions.includes(permission),
-      )
+      ![
+        "devices.manage",
+        "routing.manage",
+        "catalog.manage",
+        "printing.manage",
+      ].some((permission) => p.permissions.includes(permission))
     )
       throw new DomainError(
         "NOT_AUTHORIZED",
@@ -213,6 +510,11 @@ export function createApp(
   router.post("/stations", async (req, res) => {
     const p = principal(res, "routing.manage"),
       input = createStationSchema.parse(req.body);
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "stations",
+      "Kitchen stations setup",
+    );
     res
       .status(201)
       .json(
@@ -225,6 +527,11 @@ export function createApp(
     const p = principal(res, "routing.manage"),
       id = uuid.parse(req.params.id),
       input = updateStationSchema.parse(req.body);
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "stations",
+      "Kitchen stations setup",
+    );
     res.json(
       await command(req, res, p, "station.update", { id, ...input }, (ctx) =>
         s.stations.update(ctx, id, input),
@@ -261,6 +568,8 @@ export function createApp(
   router.post("/staff", async (req, res) => {
     const p = principal(res, "staff.manage"),
       input = createStaffSchema.parse(req.body);
+    await s.tenancy.assertFeature(p.tenantId, "staff", "Staff management");
+    await s.tenancy.assertCapacity(p.tenantId, "users");
     res
       .status(201)
       .json(
@@ -269,9 +578,75 @@ export function createApp(
         ),
       );
   });
+  router.patch("/staff/:id", async (req, res) => {
+    const p = principal(res, "staff.manage"),
+      id = uuid.parse(req.params.id),
+      input = updateStaffSchema.parse(req.body);
+    await s.tenancy.assertFeature(p.tenantId, "staff", "Staff management");
+    res.json(
+      await command(req, res, p, "staff.update", { id, ...input }, (ctx) =>
+        s.staff.update(ctx, id, input),
+      ),
+    );
+  });
+  router.get("/inventory", async (_req, res) => {
+    const p = principal(res, "catalog.manage");
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "inventory",
+      "Inventory & recipe management",
+    );
+    res.json(await s.inventory.list(p));
+  });
+  router.post("/inventory", async (req, res) => {
+    const p = principal(res, "catalog.manage"),
+      input = createInventoryItemSchema.parse(req.body);
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "inventory",
+      "Inventory & recipe management",
+    );
+    res.status(201).json(await s.inventory.create(p, input));
+  });
+  router.patch("/inventory/:id", async (req, res) => {
+    const p = principal(res, "catalog.manage"),
+      id = uuid.parse(req.params.id),
+      input = updateInventoryItemSchema.parse(req.body);
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "inventory",
+      "Inventory & recipe management",
+    );
+    res.json(await s.inventory.update(p, id, input));
+  });
+  router.post("/inventory/:id/adjust", async (req, res) => {
+    const p = principal(res, "catalog.manage"),
+      id = uuid.parse(req.params.id),
+      input = adjustInventoryStockSchema.parse(req.body);
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "inventory",
+      "Inventory & recipe management",
+    );
+    res.json(await s.inventory.adjustStock(p, id, input.delta));
+  });
+  router.get("/reports/profit-summary", async (req, res) => {
+    const p = principal(res, "orders.read");
+    await s.tenancy.assertFeature(
+      p.tenantId,
+      "profit",
+      "Profit & sales analytics",
+    );
+    const period = z
+      .enum(["today", "week", "month", "all"])
+      .default("month")
+      .parse(req.query.period);
+    res.json(await s.reports.profitSummary(p, period));
+  });
   router.post("/devices/pairing-codes", async (req, res) => {
     const p = principal(res, "devices.manage"),
       input = createPairingSchema.parse(req.body);
+    await s.tenancy.assertCapacity(p.tenantId, "screens");
     res
       .status(201)
       .json(
@@ -386,6 +761,66 @@ export function createApp(
       ),
     );
   });
+  router.get("/station-printers", async (_req, res) => {
+    const p = principal(res, "printing.manage");
+    await s.tenancy.assertFeature(p.tenantId, "printing", "Station printing");
+    res.json(await s.printing.list(p));
+  });
+  router.put("/stations/:id/printer", async (req, res) => {
+    const p = principal(res, "printing.manage"),
+      id = uuid.parse(req.params.id),
+      input = configureStationPrinterSchema.parse(req.body);
+    await s.tenancy.assertFeature(p.tenantId, "printing", "Station printing");
+    res.json(
+      await command(
+        req,
+        res,
+        p,
+        "printer.station.configure",
+        { stationId: id, ...input },
+        (ctx) => s.printing.configure(ctx, id, input),
+      ),
+    );
+  });
+  router.post("/kitchen/tickets/:id/reprint", async (req, res) => {
+    const p = principal(res, "printing.manage"),
+      id = uuid.parse(req.params.id),
+      input = z.object({}).strict().default({}).parse(req.body);
+    res
+      .status(202)
+      .json(
+        await command(
+          req,
+          res,
+          p,
+          "printer.ticket.reprint",
+          { id, ...input },
+          (ctx) => s.printing.reprint(ctx, id),
+        ),
+      );
+  });
+  router.post("/printer/agent/register", async (req, res) => {
+    const p = res.locals.principal as Principal,
+      input = z.object({}).strict().default({}).parse(req.body);
+    res.json(
+      await command(req, res, p, "printer.agent.register", input, (ctx) =>
+        s.devices.registerPrintAgent(ctx),
+      ),
+    );
+  });
+  router.get("/printer/jobs", async (_req, res) =>
+    res.json(await s.printing.claim(res.locals.principal as Principal)),
+  );
+  router.post("/printer/jobs/:id/complete", async (req, res) =>
+    res.json(
+      await s.printing.complete(
+        res.locals.principal as Principal,
+        uuid.parse(req.params.id),
+        completePrintJobSchema.parse(req.body),
+        res.locals.requestId,
+      ),
+    ),
+  );
   const synchronization = new SynchronizationProtocol(s);
   router.post("/sync/push", async (req, res) => {
     const input = syncPushSchema.parse(req.body);
@@ -475,7 +910,7 @@ export function createApp(
       error: { code: "INTERNAL_ERROR", message: "Request failed", requestId },
     });
   });
-  return { app, identity: s.identity };
+  return { app, identity: s.identity, emailService };
 }
 function bearer(req: Request) {
   const value = req.get("Authorization");

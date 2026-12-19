@@ -83,7 +83,7 @@ it("allows typed kitchen actions but exposes no generic SQL, file or HTTP bridge
     expect(desktopRequest.safeParse(input).success).toBe(false);
 });
 
-it("checks protected storage before claiming a pairing code", async () => {
+it("requires protected storage before contacting the activation endpoint", async () => {
   const paths: string[] = [];
   const vault = new DeviceVault("/unused-display.enc", {
     available: async () => false,
@@ -98,57 +98,130 @@ it("checks protected storage before claiming a pairing code", async () => {
     "https://api.example.test",
     "/unused-journal",
     vault,
+    { print: async () => {} },
     async (input) => {
-      const path = new URL(String(input)).pathname;
-      paths.push(path);
-      const value = path.endsWith("/auth/login")
-        ? { accessToken: "access", refreshToken: "refresh", expiresIn: 900 }
-        : {
-            principal: {
-              tenantId: id,
-              outletId: id,
-              actorId: id,
-              permissions: ["kitchen.read"],
-            },
-            outlet: { id, name: "Kitchen" },
-            authority: { nodeId: "cloud", epoch: 1, mode: "cloud_primary" },
-            server: { nodeId: "cloud", role: "cloud", canWrite: true },
-          };
-      return new Response(JSON.stringify(value));
+      paths.push(new URL(String(input)).pathname);
+      return new Response("{}");
     },
   );
   try {
-    expect(
-      (
-        await controller.execute({
-          type: "login",
-          input: {
-            tenantId: id,
-            outletId: id,
-            email: "cook@example.test",
-            password: "password",
-          },
-          credential: "",
-          remember: false,
-        })
-      ).phase,
-    ).toBe("pairing");
     await expect(
       controller.execute({
-        type: "pair",
-        code: "x".repeat(43),
-        remember: true,
+        type: "activate",
+        key: "x".repeat(43),
       }),
-    ).rejects.toThrow("pairing was not attempted");
-    expect(paths).toEqual(["/api/v1/auth/login", "/api/v1/context"]);
+    ).rejects.toThrow("activation was not attempted");
+    expect(paths).toEqual([]);
     expect(
       desktopRequest.safeParse({
-        type: "pair",
-        code: "x".repeat(43),
-        remember: false,
+        type: "login",
+        input: {
+          email: "cook@example.test",
+          password: "password",
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      desktopRequest.safeParse({
+        type: "login",
+        input: {
+          tenantId: id,
+          outletId: id,
+          email: "cook@example.test",
+          password: "password",
+        },
       }).success,
     ).toBe(false);
   } finally {
     controller.close();
+  }
+});
+
+it("stores the manager-issued outlet assignment and restores the activated login screen", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kdsfac-activation-")),
+    path = join(dir, "display.enc"),
+    key = "x".repeat(43),
+    expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  let plaintext = "";
+  const provider = {
+    available: async () => true,
+    encrypt: async (value: string) => {
+      plaintext = value;
+      return Buffer.from("provider-owned-ciphertext");
+    },
+    decrypt: async () => ({ result: plaintext }),
+  };
+  const calls: string[] = [],
+    fetcher: typeof fetch = async (input) => {
+      const request = new URL(String(input));
+      calls.push(request.pathname);
+      return new Response(
+        JSON.stringify({
+          tenantId: id,
+          outletId: id,
+          deviceId: "10000000-0000-4000-8000-000000000003",
+          displayName: "Grill desktop",
+          expiresAt,
+        }),
+      );
+    };
+  const vault = new DeviceVault(path, provider),
+    controller = new DesktopController(
+      "https://api.example.test",
+      dir,
+      vault,
+      { print: async () => {} },
+      fetcher,
+    );
+  try {
+    const state = await controller.execute({ type: "activate", key });
+    expect(state.phase).toBe("login");
+    expect(state.activation).toEqual({
+      displayName: "Grill desktop",
+      expiresAt,
+    });
+    expect(JSON.stringify(state)).not.toContain(key);
+    expect(JSON.parse(plaintext)).toMatchObject({
+      tenantId: id,
+      outletId: id,
+      credential: key,
+      activationExpiresAt: expiresAt,
+    });
+    expect(calls).toEqual(["/api/v1/devices/activate"]);
+    controller.close();
+
+    const restored = new DesktopController(
+      "https://api.example.test",
+      dir,
+      vault,
+      { print: async () => {} },
+      fetcher,
+    );
+    expect((await restored.execute({ type: "status" })).phase).toBe("login");
+    restored.close();
+
+    const expiredVault = new DeviceVault(join(dir, "expired.enc"), provider);
+    await expiredVault.save({
+      apiOrigin: "https://api.example.test",
+      tenantId: id,
+      outletId: id,
+      credential: key,
+      displayName: "Expired desktop",
+      activationExpiresAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    const expiredController = new DesktopController(
+      "https://api.example.test",
+      dir,
+      expiredVault,
+      { print: async () => {} },
+      fetcher,
+    );
+    expect((await expiredController.execute({ type: "status" })).phase).toBe(
+      "expired",
+    );
+    expiredController.close();
+  } finally {
+    controller.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

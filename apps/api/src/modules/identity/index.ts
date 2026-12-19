@@ -15,6 +15,7 @@ export interface Principal {
   permissions: string[];
   deviceId?: string;
   stationIds?: string[];
+  activationExpiresAt?: string | null;
 }
 export class IdentityService {
   constructor(private db: Database) {}
@@ -47,7 +48,7 @@ export class IdentityService {
     password: string;
   }) {
     const [user] = await this.db.rows(
-      `SELECT u.* FROM users u WHERE u.tenant_id=:tenantId AND u.email=:email AND EXISTS(SELECT 1 FROM user_outlet_roles r WHERE r.user_id=u.id AND r.tenant_id=u.tenant_id AND r.outlet_id=:outletId)`,
+      `SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id AND t.status='active' WHERE u.tenant_id=:tenantId AND u.email=:email AND u.disabled_at IS NULL AND EXISTS(SELECT 1 FROM user_outlet_roles r WHERE r.user_id=u.id AND r.tenant_id=u.tenant_id AND r.outlet_id=:outletId)`,
       input,
     );
     // Equalize password work for unknown accounts.
@@ -58,6 +59,134 @@ export class IdentityService {
     if (!user || !valid)
       throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
     return this.issue(input.tenantId, input.outletId, user.id);
+  }
+  async loginByEmail(input: { email: string; password: string }) {
+    const email = input.email.trim().toLowerCase(),
+      accounts = await this.db.rows<{
+        id: string;
+        tenant_id: string;
+        password_hash: string;
+      }>("SELECT id,tenant_id,password_hash FROM users WHERE lower(email)=:email AND disabled_at IS NULL", {
+        email,
+      });
+    if (!accounts.length) verifyPassword(input.password, dummyPasswordHash);
+    const validUserIds = new Set(
+      accounts
+        .filter((account) => verifyPassword(input.password, account.password_hash))
+        .map((account) => account.id),
+    );
+    if (!validUserIds.size)
+      throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
+
+    const memberships = await this.db.rows<{
+      userId: string;
+      tenantId: string;
+      tenantName: string;
+      outletId: string;
+      outletName: string;
+    }>(
+      `SELECT DISTINCT r.user_id AS "userId",r.tenant_id AS "tenantId",
+         t.name AS "tenantName",r.outlet_id AS "outletId",o.name AS "outletName"
+       FROM user_outlet_roles r
+       JOIN users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id
+       JOIN tenants t ON t.id=r.tenant_id AND t.status='active'
+       JOIN outlets o ON o.id=r.outlet_id AND o.tenant_id=r.tenant_id
+       WHERE lower(u.email)=:email
+       ORDER BY t.name,o.name,r.tenant_id,r.outlet_id`,
+      { email },
+    );
+    const available = memberships.filter((membership) =>
+      validUserIds.has(membership.userId),
+    );
+    if (!available.length)
+      throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
+    if (available.length === 1) {
+      const membership = available[0]!;
+      return this.issue(
+        membership.tenantId,
+        membership.outletId,
+        membership.userId,
+      );
+    }
+
+    return this.db.transaction(async (tx) => {
+      await this.db.exec(
+        "DELETE FROM auth_login_challenges WHERE expires_at<=now() OR consumed_at<now()-interval '1 day'",
+        {},
+        tx,
+      );
+      const challenges = new Map<string, string>();
+      for (const membership of available) {
+        if (challenges.has(membership.userId)) continue;
+        const challengeToken = token();
+        challenges.set(membership.userId, challengeToken);
+        await this.db.exec(
+          "INSERT INTO auth_login_challenges(id,user_id,token_hash,expires_at) VALUES (:id,:user,:hash,now()+interval '5 minutes')",
+          {
+            id: randomUUID(),
+            user: membership.userId,
+            hash: hashToken(challengeToken),
+          },
+          tx,
+        );
+      }
+      return {
+        selectionRequired: true as const,
+        workspaces: available.map((membership) => ({
+          tenantId: membership.tenantId,
+          tenantName: membership.tenantName,
+          outletId: membership.outletId,
+          outletName: membership.outletName,
+          challengeToken: challenges.get(membership.userId)!,
+        })),
+      };
+    });
+  }
+  async selectWorkspace(input: {
+    challengeToken: string;
+    tenantId: string;
+    outletId: string;
+  }) {
+    return this.db.transaction(async (tx) => {
+      const [challenge] = await this.db.rows<{ id: string; user_id: string }>(
+        `SELECT id,user_id FROM auth_login_challenges
+         WHERE token_hash=:hash AND consumed_at IS NULL AND expires_at>now()
+         FOR UPDATE`,
+        { hash: hashToken(input.challengeToken) },
+        tx,
+      );
+      if (!challenge)
+        throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
+      const [membership] = await this.db.rows(
+        `SELECT r.user_id FROM user_outlet_roles r
+         JOIN tenants t ON t.id=r.tenant_id AND t.status='active'
+         WHERE r.user_id=:user AND r.tenant_id=:tenant AND r.outlet_id=:outlet
+         LIMIT 1`,
+        {
+          user: challenge.user_id,
+          tenant: input.tenantId,
+          outlet: input.outletId,
+        },
+        tx,
+      );
+      if (!membership)
+        throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
+      const consumed = await this.db.rows(
+        `UPDATE auth_login_challenges SET consumed_at=now()
+         WHERE id=:id AND consumed_at IS NULL AND expires_at>now()
+         RETURNING id`,
+        { id: challenge.id },
+        tx,
+      );
+      if (!consumed.length)
+        throw new DomainError("INVALID_CREDENTIALS", "Invalid credentials", 401);
+      return this.issue(
+        input.tenantId,
+        input.outletId,
+        challenge.user_id,
+        tx,
+      );
+    });
   }
   async refresh(refreshToken: string) {
     return this.db.transaction(async (tx) => {
@@ -122,12 +251,21 @@ export class IdentityService {
   async refreshDeviceScope(p: Principal, tx?: Tx): Promise<Principal> {
     if (!p.deviceId) return p;
     const [device] = await this.db.rows(
-      "SELECT id FROM devices WHERE id=:id AND tenant_id=:tenant AND outlet_id=:outlet AND revoked_at IS NULL",
+      `SELECT id,activation_expires_at,
+         activation_expires_at IS NULL OR activation_expires_at>now() AS activation_valid
+       FROM devices WHERE id=:id AND tenant_id=:tenant AND outlet_id=:outlet
+         AND revoked_at IS NULL`,
       { id: p.deviceId, tenant: p.tenantId, outlet: p.outletId },
       tx,
     );
     if (!device)
       throw new DomainError("DEVICE_REVOKED", "Device unavailable", 403);
+    if (!device.activation_valid)
+      throw new DomainError(
+        "ACTIVATION_EXPIRED",
+        "This KDS desktop activation has expired",
+        403,
+      );
     const assignments = await this.db.rows(
       "SELECT station_id FROM device_station_assignments WHERE device_id=:id AND tenant_id=:tenant AND outlet_id=:outlet",
       { id: p.deviceId, tenant: p.tenantId, outlet: p.outletId },
@@ -136,6 +274,9 @@ export class IdentityService {
     return {
       ...p,
       stationIds: assignments.map((row) => row.station_id as string),
+      activationExpiresAt: device.activation_expires_at
+        ? new Date(device.activation_expires_at).toISOString()
+        : null,
     };
   }
   async authenticate(access: string, deviceToken?: string): Promise<Principal> {

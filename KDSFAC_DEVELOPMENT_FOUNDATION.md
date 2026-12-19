@@ -784,7 +784,7 @@ These are targets to validate against real hardware and representative networks,
 - [ ] Create a **new KDSFAC repository**, not a POSFAC subdirectory.
 - [ ] Add pnpm workspace, Turborepo, root TypeScript and strict lint/typecheck settings.
 - [ ] Set Node LTS, exact package versions, a committed lockfile, and `.env.example` (no real secrets).
-- [ ] Create `apps/api`, `apps/web`, `apps/desktop`, `apps/mobile` and core packages from Section 4.
+- [ ] Create `apps/api`, `apps/manager`, `apps/super-admin`, `apps/desktop`, `apps/mobile` and core packages from Section 4.
 - [ ] Add local Docker Compose for PostgreSQL, Redis, and optional API.
 - [ ] Add `README.md` development commands and environment checks.
 
@@ -833,7 +833,7 @@ pnpm infra:up         # start local postgres/redis containers
 pnpm db:migrate
 pnpm db:seed           # local dev only
 pnpm dev:api
-pnpm dev:web
+pnpm dev:manager
 pnpm test
 pnpm lint
 pnpm typecheck

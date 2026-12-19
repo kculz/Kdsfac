@@ -10,21 +10,23 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
-    "@kdsfac/contracts": "workspace:*",
-    "@kdsfac/domain": "workspace:*",
-    "@kdsfac/database": "workspace:*",
     "@kdsfac/config": "workspace:*",
+    "@kdsfac/contracts": "workspace:*",
+    "@kdsfac/database": "workspace:*",
+    "@kdsfac/domain": "workspace:*",
     "@kdsfac/observability": "workspace:*",
+    "cors": "2.8.6",
+    "dotenv": "17.2.3",
     "express": "5.3.0",
     "express-rate-limit": "8.7.3",
     "helmet": "8.3.0",
-    "cors": "2.8.6",
+    "nodemailer": "^10.6.6",
     "socket.io": "4.8.4",
-    "zod": "4.6.7",
     "tsx": "4.23.15",
-    "dotenv": "17.2.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/cors": "2.8.19"
+    "@types/cors": "2.8.19",
+    "@types/nodemailer": "^8.0.2"
   }
 }

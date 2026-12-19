@@ -1,0 +1,1383 @@
+.platform-admin-shell,
+.platform-admin-shell * {
+  box-sizing: border-box;
+}
+
+.platform-admin-shell {
+  display: grid;
+  min-height: 100vh;
+  grid-template-columns: 272px minmax(0, 1fr);
+  color: #17241d;
+  background:
+    radial-gradient(ellipse at 82% 0%, rgb(200 226 179 / 20%), transparent 32%),
+    #f3f6f2;
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.platform-admin-sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  padding: 27px 20px 20px;
+  overflow: hidden;
+  color: #f4f8f4;
+  background:
+    radial-gradient(
+      circle at 100% 10%,
+      rgb(185 238 106 / 12%),
+      transparent 35%
+    ),
+    linear-gradient(165deg, #1d3126 0%, #14251d 58%, #101e18 100%);
+}
+
+.platform-admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.platform-admin-brand > div {
+  display: grid;
+  gap: 3px;
+}
+
+.platform-admin-brand strong {
+  font-size: 15px;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+}
+
+.platform-admin-brand small,
+.platform-admin-eyebrow,
+.platform-admin-sidebar-kicker {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+.platform-admin-brand small {
+  color: #9eb4a3;
+}
+
+.platform-admin-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgb(226 255 185 / 50%);
+  border-radius: 13px;
+  background: #b9ee6a;
+  box-shadow: 0 8px 22px rgb(185 238 106 / 14%);
+  color: #172720;
+  font-size: 21px;
+  font-weight: 900;
+}
+
+.platform-admin-sidebar-copy {
+  margin-top: 68px;
+}
+
+.platform-admin-sidebar-kicker {
+  color: #b9ee6a;
+}
+
+.platform-admin-sidebar-copy h2 {
+  max-width: 210px;
+  margin: 14px 0 10px;
+  color: #f4f8f4;
+  font-size: 27px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.16;
+}
+
+.platform-admin-sidebar-copy p {
+  max-width: 205px;
+  margin: 0;
+  color: #a7b9ac;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.platform-admin-nav {
+  display: grid;
+  gap: 7px;
+  margin-top: 46px;
+}
+
+.platform-admin-nav a {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #b7c7ba;
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.platform-admin-nav a > span {
+  color: #718779;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform-admin-nav a:hover,
+.platform-admin-nav a:focus-visible {
+  border-color: #3b5745;
+  background: rgb(255 255 255 / 5%);
+  color: #f3f8f3;
+}
+
+.platform-admin-nav a.is-current {
+  border-color: rgb(185 238 106 / 18%);
+  background: rgb(185 238 106 / 10%);
+  color: #e6f4d0;
+}
+
+.platform-admin-nav a.is-current > span {
+  color: #b9ee6a;
+}
+
+.platform-admin-sidebar-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-top: auto;
+  padding: 15px 13px;
+  border: 1px solid rgb(184 214 188 / 13%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.platform-admin-security-dot,
+.platform-admin-session-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #b9ee6a;
+  box-shadow: 0 0 0 4px rgb(185 238 106 / 11%);
+}
+
+.platform-admin-sidebar-note div {
+  display: grid;
+  gap: 3px;
+}
+
+.platform-admin-sidebar-note strong {
+  color: #eef5ee;
+  font-size: 11px;
+}
+
+.platform-admin-sidebar-note span:last-child {
+  color: #9fb1a4;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.platform-admin-sidebar-bottom {
+  display: grid;
+  gap: 17px;
+  margin-top: auto;
+}
+
+.platform-admin-sidebar-note + .platform-admin-sidebar-bottom {
+  margin-top: 24px;
+}
+
+.platform-admin-portals {
+  display: flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5px;
+  border-bottom: 1px solid #354c3c;
+  color: #d3f3a1;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.platform-admin-portals:hover,
+.platform-admin-portals:focus-visible {
+  color: #f0ffd7;
+}
+
+.platform-admin-portals span:last-child {
+  font-size: 16px;
+}
+
+.platform-admin-profile {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  padding: 2px 0 0;
+}
+
+.platform-admin-avatar {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  grid-row: span 2;
+  place-items: center;
+  border: 1px solid #587051;
+  border-radius: 50%;
+  background: #304637;
+  color: #d7f0bc;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.platform-admin-profile-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.platform-admin-profile-copy span {
+  color: #91a497;
+  font-size: 9px;
+}
+
+.platform-admin-profile-copy strong {
+  overflow: hidden;
+  color: #e5eee7;
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.platform-admin-signout {
+  grid-column: 2;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #b9ee6a;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.platform-admin-signout:hover {
+  background: transparent;
+  color: #e7f8d3;
+}
+
+.platform-admin-main {
+  width: 100%;
+  min-width: 0;
+  max-width: 1640px;
+  margin: 0 auto;
+  padding: 0 clamp(26px, 4vw, 64px) 40px;
+}
+
+.platform-admin-topbar {
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 38px;
+  border-bottom: 1px solid #e0e7e0;
+}
+
+.platform-admin-breadcrumb,
+.platform-admin-session-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+}
+
+.platform-admin-breadcrumb {
+  color: #8a998e;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.platform-admin-breadcrumb strong {
+  color: #4a5b4e;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.platform-admin-session-state {
+  color: #718076;
+  white-space: nowrap;
+}
+
+.platform-admin-session-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  box-shadow: none;
+}
+
+.platform-admin-heading,
+.platform-admin-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.platform-admin-heading {
+  margin-bottom: 26px;
+}
+
+.platform-admin-heading h1,
+.platform-admin-login h1 {
+  margin: 8px 0 7px;
+  color: #18251d;
+  font-size: clamp(29px, 3vw, 38px);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 1.15;
+}
+
+.platform-admin-heading p,
+.platform-admin-login > p {
+  max-width: 590px;
+  margin: 0;
+  color: #718076;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.platform-admin-eyebrow {
+  color: #63814e;
+}
+
+.platform-admin-heading-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.platform-admin-heading-actions button,
+.platform-admin-primary,
+.platform-admin-shell form > button,
+.tenant-activate {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  text-decoration: none;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.platform-admin-heading-actions button > span {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.platform-admin-primary,
+.platform-admin-shell form > button,
+.tenant-activate {
+  background: #b9ee6a;
+  color: #22311b;
+}
+
+.platform-admin-primary:hover,
+.platform-admin-shell form > button:hover:not(:disabled),
+.tenant-activate:hover:not(:disabled) {
+  background: #a9df57;
+  transform: translateY(-1px);
+}
+
+.platform-admin-secondary {
+  border: 1px solid #d6e0d7 !important;
+  background: #fff !important;
+  color: #46594a !important;
+}
+
+.platform-admin-secondary:hover:not(:disabled) {
+  border-color: #aebfae !important;
+  background: #f8fbf7 !important;
+}
+
+.platform-admin-shell button {
+  cursor: pointer;
+}
+
+.platform-admin-shell button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+.platform-admin-shell button:focus-visible,
+.platform-admin-shell a:focus-visible,
+.platform-admin-shell input:focus-visible {
+  outline: 3px solid rgb(117 157 76 / 36%);
+  outline-offset: 2px;
+}
+
+.platform-admin-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.platform-admin-metric {
+  min-width: 0;
+  padding: 17px 18px 16px;
+  border: 1px solid #e1e9e1;
+  border-radius: 13px;
+  background: rgb(255 255 255 / 88%);
+  box-shadow: 0 5px 18px rgb(25 48 31 / 3%);
+}
+
+.platform-admin-metric-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #718076;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.platform-admin-metric-icon {
+  display: grid;
+  min-width: 29px;
+  height: 26px;
+  place-items: center;
+  padding: 0 5px;
+  border: 1px solid #e2ebde;
+  border-radius: 8px;
+  background: #f1f7e9;
+  color: #63814e;
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+}
+
+.platform-admin-metric > strong {
+  display: block;
+  margin: 11px 0 3px;
+  color: #19271e;
+  font-size: 28px;
+  font-weight: 720;
+  letter-spacing: -0.055em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform-admin-metric > small {
+  color: #87958a;
+  font-size: 9px;
+}
+
+.platform-admin-metric.metric-active .platform-admin-metric-icon {
+  border-color: #d8ead8;
+  background: #ebf5ea;
+  color: #38724a;
+}
+
+.platform-admin-metric.metric-review .platform-admin-metric-icon {
+  border-color: #f2e3bf;
+  background: #fff7e6;
+  color: #9b6b18;
+}
+
+.platform-admin-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 13px 15px;
+  border: 1px solid #f0dfb8;
+  border-radius: 11px;
+  background: #fff9eb;
+}
+
+.platform-admin-notice-mark {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: #f5e6bf;
+  color: #8a641c;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.platform-admin-notice strong {
+  color: #6b5426;
+  font-size: 10px;
+}
+
+.platform-admin-notice p {
+  margin: 2px 0 0;
+  color: #86764f;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.platform-admin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(285px, 0.8fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.platform-admin-card {
+  min-width: 0;
+  padding: 21px;
+  border: 1px solid #e0e8e0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 26px rgb(22 46 32 / 4%);
+}
+
+.platform-admin-card h2 {
+  margin: 6px 0 4px;
+  color: #1b2b21;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.platform-admin-card-heading > div > p {
+  margin: 0;
+  color: #839087;
+  font-size: 10px;
+}
+
+.platform-admin-count {
+  display: grid;
+  min-width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0 9px;
+  border: 1px solid #e4ecdf;
+  border-radius: 10px;
+  background: #f3f8ed;
+  color: #4d7037;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform-admin-tenant-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 19px 0 11px;
+}
+
+.platform-admin-filters {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.platform-admin-filters button {
+  display: inline-flex;
+  min-height: 33px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #758278;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.platform-admin-filters button:hover {
+  background: #f5f8f4;
+}
+
+.platform-admin-filters button.is-selected {
+  border-color: #dde8d7;
+  background: #f0f6e9;
+  color: #456637;
+}
+
+.platform-admin-filters button span {
+  color: #95a095;
+  font-size: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform-admin-search {
+  position: relative;
+  display: flex;
+  width: min(100%, 190px);
+  min-width: 150px;
+  align-items: center;
+  margin: 0;
+  color: #849188;
+}
+
+.platform-admin-search-icon {
+  position: absolute;
+  left: 10px;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.platform-admin-shell .platform-admin-search input {
+  width: 100%;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 9px 0 31px;
+  border: 1px solid #e0e7e0;
+  border-radius: 8px;
+  background: #fbfcfb;
+  color: #34443a;
+  font: inherit;
+  font-size: 10px;
+}
+
+.platform-admin-shell .platform-admin-search input::placeholder {
+  color: #9aa59c;
+}
+
+.platform-admin-table-wrap {
+  overflow: auto;
+  border: 1px solid #edf1ec;
+  border-radius: 10px;
+}
+
+.platform-admin-shell table {
+  width: 100%;
+  min-width: 580px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 10px;
+}
+
+.platform-admin-shell th {
+  padding: 10px 11px;
+  background: #f8faf7;
+  color: #7d8a80;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.platform-admin-shell td {
+  padding: 13px 11px;
+  border-top: 1px solid #edf1ed;
+  color: #536157;
+  vertical-align: middle;
+}
+
+.platform-admin-shell tbody tr:hover {
+  background: #fbfdf9;
+}
+
+.platform-admin-shell td strong,
+.platform-admin-shell td small {
+  display: block;
+}
+
+.platform-admin-shell td strong {
+  color: #2a3a2f;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.platform-admin-shell td small {
+  max-width: 220px;
+  margin-top: 3px;
+  overflow: hidden;
+  color: #89958b;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-outlet-count {
+  display: inline-grid;
+  min-width: 25px;
+  height: 25px;
+  place-items: center;
+  border-radius: 8px;
+  background: #f1f5ef;
+  color: #4d604f;
+  font-size: 9px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.tenant-created {
+  white-space: nowrap;
+}
+
+.tenant-actions-cell {
+  min-width: 140px;
+}
+
+.tenant-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  color: #68756b;
+  font-size: 8px;
+  font-weight: 750;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.tenant-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tenant-status.active {
+  border-color: #dcebdd;
+  background: #edf7ec;
+  color: #3f784b;
+}
+
+.tenant-status.pending_payment {
+  border-color: #f3e5c4;
+  background: #fff8e9;
+  color: #9a6e1d;
+}
+
+.tenant-status.payment_failed {
+  border-color: #f0d7d2;
+  background: #fff1ee;
+  color: #a04e3d;
+}
+
+.tenant-activate {
+  min-height: 29px;
+  margin-top: 6px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.platform-admin-empty-state {
+  display: grid;
+  min-height: 180px;
+  justify-items: center;
+  align-content: center;
+  gap: 7px;
+  padding: 20px;
+  text-align: center;
+}
+
+.platform-admin-empty-icon {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  margin-bottom: 4px;
+  place-items: center;
+  border: 1px solid #e3ebdf;
+  border-radius: 12px;
+  background: #f3f8ee;
+  color: #65824e;
+  font-size: 16px;
+  font-weight: 850;
+}
+
+.platform-admin-empty-state strong {
+  max-width: 290px;
+  color: #48584c;
+  font-size: 11px;
+}
+
+.platform-admin-empty-state > span:last-child {
+  color: #8a968c;
+  font-size: 9px;
+}
+
+.platform-admin-create-anchor {
+  scroll-margin-top: 24px;
+}
+
+.platform-admin-create-card {
+  padding: 21px;
+}
+
+.platform-admin-create-card h2 {
+  margin-bottom: 6px;
+}
+
+.platform-admin-create-description {
+  margin: 0 0 18px;
+  color: #7c897f;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.platform-admin-shell form {
+  display: grid;
+  max-width: none;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.platform-admin-shell label {
+  display: block;
+  margin: 0;
+  color: #526055;
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.platform-admin-shell input {
+  width: 100%;
+  min-height: 39px;
+  margin-top: 6px;
+  padding: 0 11px;
+  border: 1px solid #dce5dc;
+  border-radius: 8px;
+  background: #fbfcfb;
+  color: #24352a;
+  font: inherit;
+  font-size: 10px;
+}
+
+.platform-admin-shell input::placeholder {
+  color: #a0aaa1;
+}
+
+.platform-admin-password-wrap {
+  position: relative;
+  margin-top: 6px;
+}
+
+.platform-admin-password-field {
+  display: grid;
+}
+
+.platform-admin-shell .platform-admin-password-wrap input {
+  margin-top: 0;
+  padding-right: 47px;
+}
+
+.platform-admin-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #78877b;
+}
+
+.platform-admin-password-toggle:hover {
+  background: #eff5eb;
+  color: #4e7138;
+}
+
+.platform-admin-password-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+.platform-admin-shell form > button {
+  width: 100%;
+  margin-top: 4px;
+  cursor: pointer;
+}
+
+.platform-admin-login {
+  width: min(100%, 460px);
+  margin: 0 auto;
+  padding: 35px;
+  border-color: #e0e9df;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgb(34 58 38 / 9%);
+}
+
+.platform-admin-login h1 {
+  font-size: clamp(27px, 4vw, 34px);
+}
+
+.platform-admin-login form {
+  gap: 16px;
+  margin-top: 25px;
+}
+
+.platform-admin-login label {
+  font-size: 10px;
+}
+
+.platform-admin-login input {
+  min-height: 45px;
+  font-size: 12px;
+}
+
+.platform-admin-login .platform-admin-password-wrap {
+  margin-top: 6px;
+}
+
+.platform-admin-login .platform-admin-password-toggle {
+  width: 36px;
+  height: 36px;
+}
+
+.platform-admin-factor-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 22px 0 16px;
+  padding: 4px;
+  border: 1px solid #e0e9df;
+  border-radius: 10px;
+  background: #f5f8f4;
+}
+
+.platform-admin-factor-switch button {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #647367;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.platform-admin-factor-switch button.is-selected {
+  border-color: #e0e9df;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(23 36 29 / 5%);
+  color: #315a2b;
+}
+
+.platform-admin-login .platform-admin-email-factor > p {
+  margin: 0 0 14px;
+  color: #718076;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.platform-admin-email-send,
+.platform-admin-login .platform-admin-resend,
+.platform-admin-login .platform-admin-back {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d6e0d7;
+  border-radius: 8px;
+  background: #fff;
+  color: #46594a;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.platform-admin-email-send {
+  width: 100%;
+  margin-bottom: 14px;
+  border-color: transparent;
+  background: #b9ee6a;
+  color: #22311b;
+}
+
+.platform-admin-login .platform-admin-resend {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.platform-admin-login .platform-admin-back {
+  margin-top: 12px;
+  border: 0;
+  background: transparent;
+  color: #65824e;
+}
+
+.platform-admin-mfa-message {
+  margin: 10px 0 0;
+  color: #507442;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.platform-admin-main.is-unauthenticated {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  justify-content: center;
+  padding-top: 38px;
+  padding-bottom: 38px;
+  background:
+    radial-gradient(
+      ellipse at 80% 10%,
+      rgb(185 238 106 / 12%),
+      transparent 30%
+    ),
+    transparent;
+}
+
+.platform-admin-status {
+  min-height: 21px;
+  margin: 17px 0 0;
+  color: #507442;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 1180px) {
+  .platform-admin-shell {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .platform-admin-main {
+    padding-right: 28px;
+    padding-left: 28px;
+  }
+
+  .platform-admin-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.85fr);
+  }
+
+  .platform-admin-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 920px) {
+  .platform-admin-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .platform-admin-create-anchor {
+    max-width: none;
+  }
+
+  .platform-admin-create-card form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  .platform-admin-create-card form > button {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 680px) {
+  .platform-admin-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .platform-admin-sidebar {
+    position: relative;
+    height: auto;
+    gap: 13px;
+    padding: 14px 18px 12px;
+    overflow: visible;
+  }
+
+  .platform-admin-brand {
+    gap: 9px;
+  }
+
+  .platform-admin-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .platform-admin-brand strong {
+    font-size: 12px;
+  }
+
+  .platform-admin-brand small {
+    font-size: 8px;
+  }
+
+  .platform-admin-sidebar-copy,
+  .platform-admin-sidebar-note {
+    display: none;
+  }
+
+  .platform-admin-nav {
+    display: flex;
+    gap: 4px;
+    margin: 0;
+    overflow-x: auto;
+  }
+
+  .platform-admin-nav a {
+    min-height: 34px;
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 9px;
+  }
+
+  .platform-admin-nav a > span {
+    font-size: 7px;
+  }
+
+  .platform-admin-sidebar-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0;
+  }
+
+  .platform-admin-sidebar-note + .platform-admin-sidebar-bottom {
+    margin: 0;
+  }
+
+  .platform-admin-portals {
+    min-height: 32px;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    font-size: 9px;
+  }
+
+  .platform-admin-profile {
+    grid-template-columns: 30px auto;
+    gap: 4px 7px;
+    padding: 0;
+    border: 0;
+  }
+
+  .platform-admin-avatar {
+    width: 30px;
+    height: 30px;
+  }
+
+  .platform-admin-profile-copy {
+    display: none;
+  }
+
+  .platform-admin-signout {
+    grid-column: 2;
+    font-size: 9px;
+  }
+
+  .platform-admin-main,
+  .platform-admin-main.is-unauthenticated {
+    min-height: calc(100vh - 60px);
+    padding: 0 16px 27px;
+  }
+
+  .platform-admin-main.is-unauthenticated {
+    justify-content: center;
+    padding-top: 30px;
+  }
+
+  .platform-admin-topbar {
+    min-height: 54px;
+    margin-bottom: 26px;
+  }
+
+  .platform-admin-breadcrumb {
+    gap: 6px;
+    font-size: 8px;
+  }
+
+  .platform-admin-session-state {
+    font-size: 0;
+  }
+
+  .platform-admin-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 15px;
+    margin-bottom: 20px;
+  }
+
+  .platform-admin-heading h1 {
+    font-size: 29px;
+  }
+
+  .platform-admin-heading p {
+    font-size: 11px;
+  }
+
+  .platform-admin-heading-actions {
+    width: 100%;
+  }
+
+  .platform-admin-heading-actions > * {
+    flex: 1 1 0;
+  }
+
+  .platform-admin-metrics {
+    gap: 9px;
+  }
+
+  .platform-admin-metric {
+    padding: 13px;
+  }
+
+  .platform-admin-metric > strong {
+    font-size: 24px;
+  }
+
+  .platform-admin-metric > small {
+    font-size: 8px;
+  }
+
+  .platform-admin-grid {
+    gap: 12px;
+  }
+
+  .platform-admin-card {
+    padding: 16px;
+    border-radius: 12px;
+  }
+
+  .platform-admin-table-wrap {
+    overflow: hidden;
+  }
+
+  .platform-admin-shell table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .platform-admin-shell th:nth-child(2),
+  .platform-admin-shell td:nth-child(2),
+  .platform-admin-shell th:nth-child(3),
+  .platform-admin-shell td:nth-child(3) {
+    display: none;
+  }
+
+  .platform-admin-shell th:last-child,
+  .platform-admin-shell td:last-child {
+    width: 44%;
+  }
+
+  .platform-admin-shell td:first-child {
+    width: 56%;
+  }
+
+  .platform-admin-shell td small {
+    max-width: 100%;
+  }
+
+  .tenant-actions-cell {
+    min-width: 0;
+  }
+
+  .tenant-status {
+    gap: 4px;
+    padding: 4px 6px;
+    font-size: 7px;
+  }
+
+  .tenant-activate {
+    max-width: 100%;
+    min-height: 28px;
+    padding: 3px 6px;
+    font-size: 7px;
+    white-space: normal;
+  }
+
+  .platform-admin-tenant-tools {
+    align-items: stretch;
+    flex-direction: column-reverse;
+    gap: 9px;
+  }
+
+  .platform-admin-search {
+    width: 100%;
+  }
+
+  .platform-admin-filters {
+    width: 100%;
+  }
+
+  .platform-admin-create-card form {
+    grid-template-columns: 1fr;
+  }
+
+  .platform-admin-create-card form > button {
+    grid-column: auto;
+  }
+
+  .platform-admin-login {
+    padding: 25px 21px;
+  }
+
+  .platform-admin-status {
+    margin-top: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

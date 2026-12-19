@@ -1,9 +1,22 @@
 {
   "expo": {
-    "name": "KDSFAC",
+    "name": "KDSFAC Kitchen",
     "slug": "kdsfac",
     "scheme": "kdsfac",
     "version": "0.1.0",
-    "plugins": ["expo-router"]
+    "platforms": [
+      "android"
+    ],
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.kdsfac.kitchen",
+      "allowBackup": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-status-bar"
+    ]
   }
 }

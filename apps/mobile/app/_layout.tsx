@@ -1,5 +1,5 @@
-// Enable after selecting and validating the Expo SDK during P1.
 import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 export default function Layout() {
-  return <Stack />;
+  return <><StatusBar style="light" /><Stack screenOptions={{ headerShown: false }} /></>;
 }

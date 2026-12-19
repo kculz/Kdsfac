@@ -33,9 +33,9 @@ export function projectQueue(
 ): DurableView {
   const snapshot = state.snapshot;
   const orders = new Map(
-    (snapshot?.orders ?? []).map((order) => [order.id, structuredClone(order)]),
+    (snapshot?.orders ?? []).map((order) => [order.id, JSON.parse(JSON.stringify(order)) as OrderView]),
   );
-  const tickets = structuredClone(snapshot?.tickets ?? []);
+  const tickets: DurableView["tickets"] = JSON.parse(JSON.stringify(snapshot?.tickets ?? []));
   const menu = snapshot?.menu ?? [];
   const queue = state.operations.map((operation) => ({
     operation,

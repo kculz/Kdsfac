@@ -3,6 +3,11 @@ import type {
   DesktopRequest,
   DesktopState,
 } from "./protocol.js";
+import { escapeHtml } from "./components/html.js";
+import { activationScreen } from "./screens/ActivationScreen.js";
+import { expiredScreen } from "./screens/ExpiredScreen.js";
+import { kitchenScreen } from "./screens/KitchenScreen.js";
+import { loginScreen } from "./screens/LoginScreen.js";
 declare global {
   interface Window {
     kdsfac: DesktopBridge;
@@ -12,14 +17,6 @@ const root = document.getElementById("app")!;
 let current: DesktopState | null = null,
   busy = false,
   message = "";
-const escape = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (ch) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        ch
-      ]!,
-  );
 async function invoke(request: DesktopRequest) {
   if (busy) return;
   busy = true;
@@ -41,51 +38,40 @@ async function invoke(request: DesktopRequest) {
   }
 }
 function render() {
-  const view = current?.view;
-  root.innerHTML = `<header><strong>K→F · KDSFAC KITCHEN</strong><span>Desktop display</span>${current?.phase !== "signed_out" && current ? '<button data-action="logout">Sign out</button>' : ""}</header>
-  <p class="muted">${escape(current?.apiOrigin ?? "Connecting to desktop service")}</p>
-  ${
-    !current || current.phase === "signed_out"
-      ? `<section><h1>Connect this kitchen display</h1><form id="login">
-    <label>Tenant ID<input name="tenantId" value="10000000-0000-4000-8000-000000000001" required></label>
-    <label>Outlet ID<input name="outletId" value="10000000-0000-4000-8000-000000000002" required></label>
-    <label>Email<input name="email" type="email" required autocomplete="username"></label>
-    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-    <label>Display credential<input name="credential" type="password" autocomplete="off"></label>
-    <label class="check"><input name="remember" type="checkbox">Remember display credential with the operating system key store</label>
-    <button>Sign in</button></form><p>Leave the display credential blank to claim a manager-approved pairing code after sign-in. A remembered credential requires the checkbox on your next sign-in. Signing in after restart requires connectivity; saved changes replay after the same display authenticates.</p><button data-action="forget">Forget saved display credential</button></section>`
-      : current.phase === "pairing"
-        ? `<section><h1>Pair this display</h1><form id="pair"><label>Pairing code<input name="code" autocomplete="off" required></label><label class="check"><input name="remember" type="checkbox" required>Save this display with the operating system key store</label><button>Pair display</button></form></section>`
-        : `<section><h1>${escape(view!.context.outlet.name)} · Kitchen board</h1><p>${view!.online ? "Connected" : "Offline · changes saved on this display"} · ${view!.queue.length} pending</p><p>${view!.context.server.canWrite ? "Connected to outlet authority" : "Read-only · connect to the assigned authority"}</p>
-    <div class="tickets">${
-      view!.tickets
-        .map(
-          (ticket) =>
-            `<article><small>#${ticket.orderId.slice(0, 8)} · ${escape(ticket.status)}</small><h2>${ticket.quantity} × ${escape(ticket.name)}</h2><p>${escape(ticket.notes)}</p><div class="actions">${(
-              ["start", "bump", "recall"] as const
-            )
-              .filter(
-                (action) =>
-                  view!.context.principal.permissions.includes(
-                    `kitchen.${action}`,
-                  ) &&
-                  (action === "start"
-                    ? ["queued", "recalled"].includes(ticket.status)
-                    : action === "bump"
-                      ? ticket.status !== "bumped"
-                      : ticket.status === "bumped"),
-              )
-              .map(
-                (action) =>
-                  `<button data-kitchen="${action}" data-id="${ticket.itemId}" data-version="${ticket.version}" ${!view!.context.server.canWrite ? "disabled" : ""}>${{ start: "Start preparing", bump: "Bump item", recall: "Recall item" }[action]}</button>`,
-              )
-              .join("")}</div></article>`,
-        )
-        .join("") || "<p>No tickets in this station view.</p>"
-    }</div></section>
-    <section><h2>Synchronization</h2><p>${current.credentialSaved ? "Display credential saved in protected storage" : "Display credential is memory-only. Save it securely before exiting if you do not have a private copy."}</p><button data-action="remember">Save display credential securely</button><button data-action="status">Sync now</button><button data-action="recover">Reload server view</button><p>Queued changes are provisional. Rejections pause the queue until reviewed.</p>${view!.queue.map(({ operation, receipt }) => `<article><strong>${escape(operation.type.replace("kitchen.item.", ""))} · #${operation.aggregateId.slice(0, 8)}</strong><p>${receipt?.error ? escape(receipt.error.message) : "Pending sync"}</p>${receipt && ["rejected", "needs_resolution"].includes(receipt.status) ? `<button data-resolution="retry" data-id="${operation.operationId}">Retry original command</button><button data-resolution="remove" data-id="${operation.operationId}">Remove from local queue</button>` : ""}</article>`).join("")}</section>`
-  }
-    <p role="status">${escape(message || view?.error || "")}</p>`;
+  const content =
+    !current || current.phase === "activation"
+      ? activationScreen()
+      : current.phase === "login"
+        ? loginScreen(current)
+        : current.phase === "expired"
+          ? expiredScreen(current)
+          : kitchenScreen(current, message);
+  const phaseLabel =
+    current?.phase === "ready"
+      ? "KITCHEN DISPLAY"
+      : current?.phase === "expired"
+        ? "ACTIVATION REQUIRED"
+        : "DESKTOP SETUP";
+  root.innerHTML = `<div class="app-frame">
+    <header class="app-header">
+      <div class="header-brand" aria-label="KDSFAC Kitchen"><span class="brand-symbol">K</span><strong>KDSFAC</strong><span class="brand-divider"></span><span class="brand-subtitle">KITCHEN</span></div>
+      <div class="header-meta"><span class="header-phase">${phaseLabel}</span><span class="header-origin">${escapeHtml(current?.apiOrigin ?? "Connecting to desktop service")}</span></div>
+      ${current?.phase === "ready" ? '<button class="header-signout" data-action="logout">Sign out</button>' : ""}
+    </header>
+    <main class="app-main">${content}${current?.phase !== "ready" && message ? `<p class="global-message" role="status">${escapeHtml(message)}</p>` : ""}</main>
+    <footer class="app-footer"><span>Independent by design</span><span>Secure kitchen workstation</span></footer>
+  </div>`;
+  root
+    .querySelector<HTMLFormElement>("#activate")
+    ?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void invoke({
+        type: "activate",
+        key: String(
+          new FormData(event.currentTarget as HTMLFormElement).get("key"),
+        ),
+      });
+    });
   root
     .querySelector<HTMLFormElement>("#login")
     ?.addEventListener("submit", (event) => {
@@ -94,26 +80,30 @@ function render() {
       void invoke({
         type: "login",
         input: {
-          tenantId: String(form.get("tenantId")),
-          outletId: String(form.get("outletId")),
           email: String(form.get("email")),
           password: String(form.get("password")),
         },
-        credential: String(form.get("credential")),
-        remember: form.has("remember"),
       });
     });
   root
-    .querySelector<HTMLFormElement>("#pair")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void invoke({
-        type: "pair",
-        remember: true,
-        code: String(
-          new FormData(event.currentTarget as HTMLFormElement).get("code"),
-        ),
-      });
+    .querySelectorAll<HTMLButtonElement>("[data-password-toggle]")
+    .forEach((button) => {
+      const input = button
+        .closest(".password-field")
+        ?.querySelector<HTMLInputElement>("input");
+      if (!input) return;
+      button.onclick = () => {
+        const visible = input.type === "password";
+        input.type = visible ? "text" : "password";
+        button.setAttribute(
+          "aria-label",
+          visible ? "Hide password" : "Show password",
+        );
+        button.setAttribute("aria-pressed", String(visible));
+        button.innerHTML = visible
+          ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c5.5 0 9 7 9 7a14.5 14.5 0 0 1-3.1 3.9"></path><path d="M6.2 6.2C3.9 7.7 3 12 3 12s3.5 7 9 7a10 10 0 0 0 3-.5"></path></svg>'
+          : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>';
+      };
     });
   root
     .querySelectorAll<HTMLButtonElement>("[data-action]")

@@ -11,6 +11,320 @@
     }
   ],
   "paths": {
+    "/api/v1/platform/auth/login": {
+      "post": {
+        "summary": "Authenticate a KDS platform administrator with password and MFA",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string" },
+                  "code": { "type": "string", "pattern": "^[0-9]{6}$" }
+                },
+                "required": ["email", "password", "code"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Platform administrator session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "admin": {
+                      "type": "object",
+                      "properties": {
+                        "id": { "type": "string", "format": "uuid" },
+                        "email": { "type": "string", "format": "email" }
+                      },
+                      "required": ["id", "email"]
+                    },
+                    "accessToken": { "type": "string" },
+                    "refreshToken": { "type": "string" },
+                    "expiresIn": { "type": "integer" }
+                  },
+                  "required": [
+                    "admin",
+                    "accessToken",
+                    "refreshToken",
+                    "expiresIn"
+                  ]
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/platform/auth/refresh": {
+      "post": {
+        "summary": "Rotate a KDS platform administrator refresh token",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "refreshToken": { "type": "string" } },
+                "required": ["refreshToken"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Rotated platform administrator session" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/platform/auth/logout": {
+      "post": {
+        "summary": "Revoke the current KDS platform administrator session",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "204": { "description": "Session revoked" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/platform/tenants": {
+      "get": {
+        "summary": "List KDS tenants and outlet counts",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Tenant list" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "summary": "Create a KDS tenant, first outlet, and initial owner",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tenantName": { "type": "string", "maxLength": 100 },
+                  "outletName": { "type": "string", "maxLength": 100 },
+                  "ownerEmail": { "type": "string", "format": "email" },
+                  "ownerPassword": { "type": "string", "minLength": 12 }
+                },
+                "required": [
+                  "tenantName",
+                  "outletName",
+                  "ownerEmail",
+                  "ownerPassword"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Tenant, outlet, and owner created" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/public/tenant-registrations": {
+      "post": {
+        "summary": "Register a tenant and its initial outlet owner",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tenantName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "outletName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "ownerEmail": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  },
+                  "ownerPassword": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 256
+                  },
+                  "country": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 100
+                  },
+                  "region": { "type": "string", "maxLength": 100 },
+                  "phone": {
+                    "type": "string",
+                    "pattern": "^\\+[1-9][0-9]{7,14}$"
+                  }
+                },
+                "required": [
+                  "tenantName",
+                  "outletName",
+                  "ownerEmail",
+                  "ownerPassword",
+                  "country"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pending-payment tenant, outlet and owner created"
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/manager/auth/login": {
+      "post": {
+        "summary": "Authenticate a Manager by email and password",
+        "description": "Returns tokens for one active membership or a one-time, five-minute workspace selection challenge when multiple memberships match the credentials.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": ["email", "password"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session tokens or workspace choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/SessionTokens" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "selectionRequired": { "const": true },
+                        "workspaces": {
+                          "type": "array",
+                          "minItems": 2,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "tenantId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "tenantName": { "type": "string" },
+                              "outletId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "outletName": { "type": "string" },
+                              "challengeToken": { "type": "string" }
+                            },
+                            "required": [
+                              "tenantId",
+                              "tenantName",
+                              "outletId",
+                              "outletName",
+                              "challengeToken"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["selectionRequired", "workspaces"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/manager/auth/select-workspace": {
+      "post": {
+        "summary": "Select an active Manager workspace",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeToken": { "type": "string" },
+                  "tenantId": { "type": "string", "format": "uuid" },
+                  "outletId": { "type": "string", "format": "uuid" }
+                },
+                "required": ["challengeToken", "tenantId", "outletId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Manager session tokens",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionTokens" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "summary": "Authenticate into a permitted tenant/outlet",
@@ -816,6 +1130,352 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/station-printers": {
+      "get": {
+        "summary": "List station printer configurations and latest job status",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Outlet-scoped printer configurations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "stationId",
+                      "stationName",
+                      "agentDeviceId",
+                      "agentDeviceName",
+                      "printerName",
+                      "transport",
+                      "enabled",
+                      "version",
+                      "lastJobStatus",
+                      "lastFailure"
+                    ],
+                    "properties": {
+                      "id": { "type": "string", "format": "uuid" },
+                      "stationId": { "type": "string", "format": "uuid" },
+                      "stationName": { "type": "string" },
+                      "agentDeviceId": { "type": "string", "format": "uuid" },
+                      "agentDeviceName": { "type": "string" },
+                      "printerName": { "type": "string" },
+                      "transport": {
+                        "type": "string",
+                        "enum": ["network", "usb", "bluetooth"]
+                      },
+                      "enabled": { "type": "boolean" },
+                      "version": { "type": "integer", "minimum": 1 },
+                      "lastJobStatus": {
+                        "type": ["string", "null"],
+                        "enum": [
+                          "queued",
+                          "claimed",
+                          "printed",
+                          "failed",
+                          "uncertain",
+                          null
+                        ]
+                      },
+                      "lastFailure": { "type": ["string", "null"] }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/stations/{id}/printer": {
+      "put": {
+        "summary": "Configure the single printer and enrolled agent for a station",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "X-Authority-Epoch",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentDeviceId",
+                  "printerName",
+                  "transport",
+                  "enabled"
+                ],
+                "properties": {
+                  "expectedVersion": { "type": "integer", "minimum": 1 },
+                  "agentDeviceId": { "type": "string", "format": "uuid" },
+                  "printerName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": ["network", "usb", "bluetooth"]
+                  },
+                  "enabled": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Printer configuration saved" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/kitchen/tickets/{id}/reprint": {
+      "post": {
+        "summary": "Queue an explicit reprint for a kitchen ticket",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "X-Authority-Epoch",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "additionalProperties": false }
+            }
+          }
+        },
+        "responses": {
+          "202": { "description": "Reprint queued" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/printer/agent/register": {
+      "post": {
+        "summary": "Register the enrolled desktop as a station print agent",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Device-Token",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "X-Authority-Epoch",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "additionalProperties": false }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered print agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["registered", "version"],
+                  "properties": {
+                    "registered": { "type": "boolean", "const": true },
+                    "version": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/printer/jobs": {
+      "get": {
+        "summary": "Claim the next queued print job for this assigned desktop agent",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Device-Token",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most one claimed job, with a ticket snapshot and OS queue name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "printerName", "transport", "ticket"],
+                    "properties": {
+                      "id": { "type": "string", "format": "uuid" },
+                      "printerName": { "type": "string" },
+                      "transport": {
+                        "type": "string",
+                        "enum": ["network", "usb", "bluetooth"]
+                      },
+                      "ticket": {
+                        "type": "object",
+                        "required": [
+                          "ticketId",
+                          "orderId",
+                          "orderNumber",
+                          "stationId",
+                          "stationName",
+                          "createdAt",
+                          "items"
+                        ],
+                        "properties": {
+                          "ticketId": { "type": "string", "format": "uuid" },
+                          "orderId": { "type": "string", "format": "uuid" },
+                          "orderNumber": { "type": "string" },
+                          "stationId": { "type": "string", "format": "uuid" },
+                          "stationName": { "type": "string" },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["name", "quantity", "notes"],
+                              "properties": {
+                                "name": { "type": "string" },
+                                "quantity": { "type": "integer", "minimum": 1 },
+                                "notes": { "type": "string" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/printer/jobs/{id}/complete": {
+      "post": {
+        "summary": "Acknowledge printing or report an uncertain local print result",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Token",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["printed", "failed", "uncertain"]
+                  },
+                  "failureReason": { "type": "string", "maxLength": 500 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Job outcome saved" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -1703,6 +2363,115 @@
         }
       }
     },
+    "/api/v1/devices/activation-keys": {
+      "post": {
+        "summary": "Create a manager-bound, expiring KDS desktop activation key",
+        "description": "Requires devices.manage. The key is generated by the manager client, stored only as a hash, and is never included in the command receipt. Tenant, outlet and station assignments are fixed by the manager session. Include deviceId and expectedVersion together to renew an existing desktop; renewal rotates its credential and preserves its device identity.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "in": "header",
+            "name": "X-Authority-Epoch",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "stationIds", "expiresAt", "key"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "stationIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": { "type": "string", "format": "uuid" }
+                  },
+                  "expiresAt": { "type": "string", "format": "date-time" },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43,128}$"
+                  },
+                  "deviceId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Existing device to renew"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Required with deviceId"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Activation key metadata; the key itself is held only by the manager client"
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/devices/activate": {
+      "post": {
+        "summary": "Activate a desktop using its manager-issued key",
+        "description": "Public rate-limited endpoint. The key resolves the tenant, outlet, assigned stations and expiry; desktop clients must not ask staff to enter tenant or outlet IDs.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["key"],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43,128}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Activated outlet and device metadata",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeviceActivation" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/v1/devices/pairing-codes": {
       "post": {
         "summary": "Approve a five-minute one-use display pairing code",
@@ -2286,7 +3055,15 @@
       },
       "Device": {
         "type": "object",
-        "required": ["id", "name", "version", "stationIds", "revokedAt"],
+        "required": [
+          "id",
+          "name",
+          "version",
+          "stationIds",
+          "revokedAt",
+          "activationExpiresAt",
+          "printAgent"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2309,8 +3086,35 @@
           "revokedAt": {
             "type": ["string", "null"],
             "format": "date-time"
+          },
+          "activationExpiresAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Null for legacy devices without a manager-issued expiry."
+          },
+          "printAgent": {
+            "type": "boolean",
+            "description": "True for a registered or activated KDS desktop print agent."
           }
         }
+      },
+      "DeviceActivation": {
+        "type": "object",
+        "required": [
+          "tenantId",
+          "outletId",
+          "deviceId",
+          "displayName",
+          "expiresAt"
+        ],
+        "properties": {
+          "tenantId": { "type": "string", "format": "uuid" },
+          "outletId": { "type": "string", "format": "uuid" },
+          "deviceId": { "type": "string", "format": "uuid" },
+          "displayName": { "type": "string" },
+          "expiresAt": { "type": "string", "format": "date-time" }
+        },
+        "additionalProperties": false
       },
       "Station": {
         "type": "object",
@@ -2388,6 +3192,11 @@
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
+          },
+          "activationExpiresAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Null for legacy devices without a manager-issued expiry."
           }
         },
         "required": ["tenantId", "outletId", "actorId", "permissions"],
@@ -2432,6 +3241,10 @@
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                 }
+              },
+              "activationExpiresAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
               }
             },
             "required": ["tenantId", "outletId", "actorId", "permissions"],

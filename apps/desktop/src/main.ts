@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { desktopRequest } from "./protocol.js";
 import { DesktopController, apiOrigin } from "./controller.js";
 import { DeviceVault } from "./vault.js";
+import { printKitchenTicket } from "./printer.js";
 
 app.setName("KDSFAC");
 if (process.env.KDSFAC_DATA_DIR)
@@ -56,6 +57,8 @@ else {
         origin,
         app.getPath("userData"),
         vault,
+        { print: printKitchenTicket },
+        fetch,
       );
       const csp =
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";

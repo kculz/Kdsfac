@@ -1,5 +1,8 @@
 import { ApiClient } from "../../packages/sync-client/src/api-client.js";
-import { sessionContextSchema } from "../../packages/contracts/src/index.js";
+import {
+  printJobSchema,
+  sessionContextSchema,
+} from "../../packages/contracts/src/index.js";
 import { readFile } from "node:fs/promises";
 import { services } from "../../apps/api/src/bootstrap/services.js";
 import { createServer } from "node:http";
@@ -18,6 +21,9 @@ import { eventSchema } from "../../packages/contracts/src/index.js";
 import { createApp } from "../../apps/api/src/http/app.js";
 import { CommandService } from "../../apps/api/src/modules/synchronization/index.js";
 import { publishOutbox } from "../../apps/api/src/workers/outbox.js";
+import { deliverPendingEmails } from "../../apps/api/src/workers/email-outbox.js";
+import { PlatformAdminIdentityService } from "../../apps/api/src/modules/platform-admin/identity.js";
+import { totpAt } from "../../apps/api/src/modules/platform-admin/totp.js";
 import type { Server } from "socket.io";
 const url = process.env.TEST_DATABASE_URL;
 if (!url)
@@ -27,11 +33,20 @@ if (!url)
 if (!new URL(url).pathname.endsWith("_test"))
   throw new Error("Test database name must end in _test");
 const db = new Database(url),
-  password = "test-kitchen-password";
-const { app, identity } = createApp(db, {
+  password = "test-kitchen-password",
+  platformMfaKey = randomBytes(32).toString("base64url");
+const sentEmails: { to: string; subject: string; text: string }[] = [];
+const { app, identity, emailService } = createApp(db, {
   nodeId: "cloud-local",
   role: "cloud",
   origin: "http://localhost:5173",
+  platformMfaKey,
+  environment: "test",
+  emailService: {
+    async send(message) {
+      sentEmails.push(message);
+    },
+  },
 });
 const server = createServer(app),
   realtime = attachRealtime(server, identity, "http://localhost:5173");
@@ -48,6 +63,13 @@ const post = (path: string, body: unknown, key = randomUUID(), epoch = "1") =>
     .set("Authorization", `Bearer ${access}`)
     .set("Idempotency-Key", key)
     .set("X-Authority-Epoch", epoch)
+    .send(body);
+const put = (path: string, body: unknown, key = randomUUID()) =>
+  request(app)
+    .put(`/api/v1${path}`)
+    .set("Authorization", `Bearer ${access}`)
+    .set("Idempotency-Key", key)
+    .set("X-Authority-Epoch", "1")
     .send(body);
 const get = (path: string) =>
   request(app).get(`/api/v1${path}`).set("Authorization", `Bearer ${access}`);
@@ -162,10 +184,17 @@ describe("PostgreSQL foundation vertical slice", () => {
       "001-foundation",
       "002-kitchen-device-controls",
       "003-outlet-operations",
+      "004-platform-administrators",
+      "005-station-printing",
+      "006-desktop-activation",
+      "007-manager-outlet-access",
+      "008-tenant-registration-status",
+      "009-manager-login-and-tenant-contact",
     ]);
     const permissions = (await get("/me")).body.permissions;
     expect(permissions).toContain("kitchen.start");
     expect(permissions).toContain("kitchen.recall");
+    expect(permissions).toContain("printing.manage");
   });
 
   it("installs the complete migration manifest into a fresh schema", async () => {
@@ -194,6 +223,12 @@ describe("PostgreSQL foundation vertical slice", () => {
         "001-foundation",
         "002-kitchen-device-controls",
         "003-outlet-operations",
+        "004-platform-administrators",
+        "005-station-printing",
+        "006-desktop-activation",
+        "007-manager-outlet-access",
+        "008-tenant-registration-status",
+        "009-manager-login-and-tenant-contact",
       ]);
       await seed(isolated, password);
       expect(await isolated.rows("SELECT id FROM menu_items")).toHaveLength(1);
@@ -202,6 +237,502 @@ describe("PostgreSQL foundation vertical slice", () => {
       await db.exec(`DROP SCHEMA ${schema} CASCADE`);
     }
   });
+  it("authenticates Manager users by email and restricts outlet selection to their memberships", async () => {
+    const additionalOutletId = randomUUID();
+    await db.exec(
+      "INSERT INTO outlets(id,tenant_id,name) VALUES (:outlet,:tenant,'Second outlet');INSERT INTO outlet_authorities(tenant_id,outlet_id,authority_node_id,authority_epoch,mode) VALUES (:tenant,:outlet,'cloud-local',1,'cloud_primary');INSERT INTO user_outlet_roles(tenant_id,outlet_id,user_id,role_id) SELECT tenant_id,:outlet,user_id,role_id FROM user_outlet_roles WHERE tenant_id=:tenant AND outlet_id=:seedOutlet AND user_id=:user",
+      {
+        outlet: additionalOutletId,
+        tenant: seedIds.tenant,
+        seedOutlet: seedIds.outlet,
+        user: seedIds.user,
+      },
+    );
+    const login = await request(app)
+      .post("/api/v1/manager/auth/login")
+      .send({ email: "OWNER@KDSFAC.LOCAL", password });
+    expect(login.status).toBe(200);
+    expect(login.body.selectionRequired).toBe(true);
+    expect(login.body.workspaces).toHaveLength(2);
+    const selected = login.body.workspaces.find(
+      (workspace: { outletId: string }) =>
+        workspace.outletId === additionalOutletId,
+    );
+    expect(selected).toMatchObject({
+      tenantId: seedIds.tenant,
+      tenantName: "Demo Kitchen",
+      outletId: additionalOutletId,
+      outletName: "Second outlet",
+    });
+
+    const invalidSelection = await request(app)
+      .post("/api/v1/manager/auth/select-workspace")
+      .send({
+        challengeToken: selected.challengeToken,
+        tenantId: seedIds.tenant,
+        outletId: randomUUID(),
+      });
+    expect(invalidSelection.status).toBe(401);
+    const selectedSession = await request(app)
+      .post("/api/v1/manager/auth/select-workspace")
+      .send({
+        challengeToken: selected.challengeToken,
+        tenantId: selected.tenantId,
+        outletId: selected.outletId,
+      });
+    expect(selectedSession.status).toBe(200);
+    const selectedContext = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${selectedSession.body.accessToken}`);
+    expect(selectedContext.body.outlet).toEqual({
+      id: additionalOutletId,
+      name: "Second outlet",
+    });
+    const replay = await request(app)
+      .post("/api/v1/manager/auth/select-workspace")
+      .send({
+        challengeToken: selected.challengeToken,
+        tenantId: selected.tenantId,
+        outletId: selected.outletId,
+      });
+    expect(replay.status).toBe(401);
+  });
+  it("queues station prints on submit and requires explicit reprints after uncertain delivery", async () => {
+    const credential = randomBytes(32).toString("base64url"),
+      enrolled = await post("/devices/enroll", {
+        name: "Grill print agent",
+        credential,
+        stationIds: [seedIds.station],
+      });
+    expect(enrolled.status).toBe(201);
+    const notRegistered = await put(`/stations/${seedIds.station}/printer`, {
+      agentDeviceId: enrolled.body.id,
+      printerName: "Kitchen Receipt Printer",
+      transport: "network",
+      enabled: true,
+    });
+    expect(notRegistered.status).toBe(403);
+    const registered = await request(app)
+      .post("/api/v1/printer/agent/register")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential)
+      .set("Idempotency-Key", randomUUID())
+      .set("X-Authority-Epoch", "1")
+      .send({});
+    expect(registered.status).toBe(200);
+    const configured = await put(`/stations/${seedIds.station}/printer`, {
+      agentDeviceId: enrolled.body.id,
+      printerName: "Kitchen Receipt Printer",
+      transport: "network",
+      enabled: true,
+    });
+    expect(configured.status).toBe(200);
+    expect(
+      (await get("/devices")).body.find(
+        (device: { id: string }) => device.id === enrolled.body.id,
+      ).printAgent,
+    ).toBe(true);
+    const input = await submitted(),
+      [ticket] = await db.rows(
+        "SELECT id FROM kitchen_tickets WHERE order_id=:order",
+        { order: input.id },
+      );
+    expect(ticket).toBeDefined();
+    const jobs = await request(app)
+      .get("/api/v1/printer/jobs")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential);
+    expect(jobs.status).toBe(200);
+    const [claimed] = printJobSchema.array().parse(jobs.body);
+    expect(claimed!.ticket.items[0]!.notes).toBe("No onions");
+    const noDuplicate = await request(app)
+      .get("/api/v1/printer/jobs")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential);
+    expect(noDuplicate.body).toEqual([]);
+    await db.exec(
+      "UPDATE kitchen_print_jobs SET claim_until=now()-interval '1 second' WHERE id=:id",
+      { id: claimed!.id },
+    );
+    const afterAgentLoss = await request(app)
+      .get("/api/v1/printer/jobs")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential);
+    expect(afterAgentLoss.body).toEqual([]);
+    expect((await get("/station-printers")).body[0].lastJobStatus).toBe(
+      "uncertain",
+    );
+    const rejectedOldAck = await request(app)
+      .post(`/api/v1/printer/jobs/${claimed!.id}/complete`)
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential)
+      .send({ status: "printed" });
+    expect(rejectedOldAck.status).toBe(409);
+    const reprint = await post(`/kitchen/tickets/${ticket!.id}/reprint`, {});
+    expect(reprint.status).toBe(202);
+    const reprintClaim = await request(app)
+      .get("/api/v1/printer/jobs")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential);
+    const [reprinted] = printJobSchema.array().parse(reprintClaim.body);
+    expect(reprinted!.id).not.toBe(claimed!.id);
+    expect(reprinted!.ticket.ticketId).toBe(ticket!.id);
+    const acknowledged = await request(app)
+      .post(`/api/v1/printer/jobs/${reprinted!.id}/complete`)
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", credential)
+      .send({ status: "printed" });
+    expect(acknowledged.status).toBe(200);
+    expect((await get("/station-printers")).body[0].lastJobStatus).toBe(
+      "printed",
+    );
+    expect(
+      await db.rows(
+        "SELECT id FROM audit_logs WHERE aggregate_id=:job AND action='printer.job_completed'",
+        { job: reprinted!.id },
+      ),
+    ).toHaveLength(1);
+  });
+  it("binds desktop activation keys to an outlet and locks the device at expiry", async () => {
+    const key = randomBytes(32).toString("base64url"),
+      commandId = randomUUID(),
+      expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      created = await post(
+        "/devices/activation-keys",
+        {
+          name: "Activated Grill desktop",
+          stationIds: [seedIds.station],
+          expiresAt,
+          key,
+        },
+        commandId,
+      );
+    expect(created.status).toBe(201);
+    const storedCommand = await db.rows(
+      "SELECT fingerprint,result_json FROM client_operations WHERE id=:id",
+      { id: commandId },
+    );
+    expect(JSON.stringify(storedCommand)).not.toContain(key);
+    const activated = await request(app)
+      .post("/api/v1/devices/activate")
+      .send({ key });
+    expect(activated.status).toBe(200);
+    expect(activated.body).toMatchObject({
+      tenantId: seedIds.tenant,
+      outletId: seedIds.outlet,
+      displayName: "Activated Grill desktop",
+    });
+    const again = await request(app)
+      .post("/api/v1/devices/activate")
+      .send({ key });
+    expect(again.body.deviceId).toBe(activated.body.deviceId);
+    const context = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", key);
+    expect(context.status).toBe(200);
+    expect(context.body.principal).toMatchObject({
+      deviceId: activated.body.deviceId,
+      stationIds: [seedIds.station],
+      activationExpiresAt: expiresAt,
+    });
+    await db.exec(
+      "UPDATE devices SET activation_expires_at=now()-interval '1 second' WHERE id=:id;UPDATE device_activations SET expires_at=now()-interval '1 second' WHERE id=:activation",
+      { id: activated.body.deviceId, activation: created.body.id },
+    );
+    const locked = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", key);
+    expect(locked.status).toBe(403);
+    expect(locked.body.error.code).toBe("ACTIVATION_EXPIRED");
+    const expiredKey = await request(app)
+      .post("/api/v1/devices/activate")
+      .send({ key });
+    expect(expiredKey.status).toBe(403);
+    expect(expiredKey.body.error.code).toBe("ACTIVATION_EXPIRED");
+
+    const renewedKey = randomBytes(32).toString("base64url"),
+      renewedExpiresAt = new Date(
+        Date.now() + 2 * 60 * 60 * 1000,
+      ).toISOString(),
+      renewed = await post(
+        "/devices/activation-keys",
+        {
+          name: "Activated Grill desktop",
+          stationIds: [seedIds.station],
+          expiresAt: renewedExpiresAt,
+          key: renewedKey,
+          deviceId: activated.body.deviceId,
+          expectedVersion: 1,
+        },
+        randomUUID(),
+      );
+    expect(renewed.status).toBe(201);
+    const reactivated = await request(app)
+      .post("/api/v1/devices/activate")
+      .send({ key: renewedKey });
+    expect(reactivated.status).toBe(200);
+    expect(reactivated.body.deviceId).toBe(activated.body.deviceId);
+    const renewedContext = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${access}`)
+      .set("X-Device-Token", renewedKey);
+    expect(renewedContext.status).toBe(200);
+    expect(renewedContext.body.principal.activationExpiresAt).toBe(
+      renewedExpiresAt,
+    );
+    const invalidatedKey = await request(app)
+      .post("/api/v1/devices/activate")
+      .send({ key });
+    expect(invalidatedKey.status).toBe(403);
+    expect(invalidatedKey.body.error.code).toBe("ACTIVATION_EXPIRED");
+  });
+  it("isolates platform administrators and requires non-replayed MFA codes", async () => {
+    const rootPassword = "platform-admin-test-password",
+      admin = await new PlatformAdminIdentityService(
+        db,
+        platformMfaKey,
+      ).bootstrap("ROOT@KDSFAC.TEST", rootPassword),
+      code = totpAt(admin.totpSecret, Math.floor(Date.now() / 30_000) * 30);
+    const challenge = await request(app)
+      .post("/api/v1/platform/auth/login")
+      .send({ email: admin.email, password: rootPassword });
+    expect(challenge.status).toBe(200);
+    expect(challenge.body.accessToken).toBeUndefined();
+    const emailChallenge = await request(app)
+      .post("/api/v1/platform/auth/email-otp")
+      .send({ challengeToken: challenge.body.challengeToken });
+    expect(emailChallenge.status).toBe(200);
+    const emailCode = sentEmails.at(-1)!.text.match(/\b\d{6}\b/)![0]!;
+    const emailLogin = await request(app)
+      .post("/api/v1/platform/auth/verify")
+      .send({
+        challengeToken: challenge.body.challengeToken,
+        method: "email",
+        code: emailCode,
+      });
+    expect(emailLogin.status).toBe(200);
+    const emailReplay = await request(app)
+      .post("/api/v1/platform/auth/verify")
+      .send({
+        challengeToken: challenge.body.challengeToken,
+        method: "email",
+        code: emailCode,
+      });
+    expect(emailReplay.status).toBe(401);
+
+    const totpChallenge = await request(app)
+      .post("/api/v1/platform/auth/login")
+      .send({ email: admin.email, password: rootPassword });
+    expect(totpChallenge.status).toBe(200);
+    const login = await request(app).post("/api/v1/platform/auth/verify").send({
+      challengeToken: totpChallenge.body.challengeToken,
+      method: "authenticator",
+      code,
+    });
+    expect(login.status).toBe(200);
+    const adminAccess = login.body.accessToken as string;
+    expect(login.body.admin.email).toBe("root@kdsfac.test");
+    const [storedAdmin] = await db.rows(
+      "SELECT totp_secret_ciphertext FROM platform_admins WHERE id=:id",
+      { id: admin.id },
+    );
+    expect(storedAdmin!.totp_secret_ciphertext).not.toContain(admin.totpSecret);
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/orders")
+          .set("Authorization", `Bearer ${adminAccess}`)
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/platform/tenants")
+          .set("Authorization", `Bearer ${access}`)
+      ).status,
+    ).toBe(401);
+    const tenants = await request(app)
+      .get("/api/v1/platform/tenants")
+      .set("Authorization", `Bearer ${adminAccess}`);
+    expect(tenants.status).toBe(200);
+    expect(
+      tenants.body.some(
+        (tenant: { id: string }) => tenant.id === seedIds.tenant,
+      ),
+    ).toBe(true);
+    const created = await request(app)
+      .post("/api/v1/platform/tenants")
+      .set("Authorization", `Bearer ${adminAccess}`)
+      .send({
+        tenantName: "Platform Created Kitchen",
+        outletName: "Main",
+        ownerEmail: "owner@platform-created.test",
+        ownerPassword: "created-owner-password",
+      });
+    expect(created.status).toBe(201);
+    const ownerLogin = await request(app).post("/api/v1/auth/login").send({
+      tenantId: created.body.tenant.id,
+      outletId: created.body.outlet.id,
+      email: created.body.owner.email,
+      password: "created-owner-password",
+    });
+    expect(ownerLogin.status).toBe(200);
+    const ownerContext = await request(app)
+      .get("/api/v1/context")
+      .set("Authorization", `Bearer ${ownerLogin.body.accessToken}`);
+    expect(ownerContext.status).toBe(200);
+    expect(ownerContext.body.principal.permissions).toContain("routing.manage");
+    const [storedOwner] = await db.rows(
+      "SELECT password_hash FROM users WHERE id=:id",
+      { id: created.body.owner.id },
+    );
+    expect(storedOwner!.password_hash).not.toContain("created-owner-password");
+    const audit = await db.rows(
+      "SELECT payload FROM platform_admin_audit_logs WHERE action='tenant.created' ORDER BY created_at DESC LIMIT 1",
+    );
+    expect(JSON.stringify(audit)).not.toContain("created-owner-password");
+
+    const registration = await request(app)
+      .post("/api/v1/public/tenant-registrations")
+      .send({
+        tenantName: "Public Registration Kitchen",
+        outletName: "First outlet",
+        ownerEmail: "registration-owner@kdsfac.test",
+        ownerPassword: "pending-owner-password",
+        country: "Zimbabwe",
+        region: "Harare",
+        phone: "+263771234567",
+      });
+    expect(registration.status).toBe(201);
+    expect(registration.body.status).toBe("pending_payment");
+    expect(registration.body.tenant).toMatchObject({
+      country: "Zimbabwe",
+      region: "Harare",
+      phone: "+263771234567",
+    });
+    const [registeredTenant] = await db.rows(
+      "SELECT country,region,phone FROM tenants WHERE id=:tenant",
+      { tenant: registration.body.tenant.id },
+    );
+    expect(registeredTenant).toMatchObject({
+      country: "Zimbabwe",
+      region: "Harare",
+      phone: "+263771234567",
+    });
+    const queuedNotifications = await db.rows(
+      "SELECT recipient,subject FROM platform_email_outbox WHERE recipient IN (:owner,:admin)",
+      {
+        owner: registration.body.owner.email,
+        admin: admin.email,
+      },
+    );
+    expect(queuedNotifications).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          recipient: registration.body.owner.email,
+          subject: "KDSFAC registration received",
+        }),
+        expect.objectContaining({
+          recipient: admin.email,
+          subject: "New KDSFAC tenant registration",
+        }),
+      ]),
+    );
+    const sentBeforeRegistrationNotices = sentEmails.length;
+    await deliverPendingEmails(db, emailService);
+    expect(
+      sentEmails.slice(sentBeforeRegistrationNotices).map((message) => ({
+        to: message.to,
+        subject: message.subject,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          to: registration.body.owner.email,
+          subject: "KDSFAC registration received",
+        },
+        {
+          to: admin.email,
+          subject: "New KDSFAC tenant registration",
+        },
+      ]),
+    );
+    const pendingLogin = await request(app).post("/api/v1/auth/login").send({
+      tenantId: registration.body.tenant.id,
+      outletId: registration.body.outlet.id,
+      email: registration.body.owner.email,
+      password: "pending-owner-password",
+    });
+    expect(pendingLogin.status).toBe(401);
+    const activation = await request(app)
+      .post(`/api/v1/platform/tenants/${registration.body.tenant.id}/activate`)
+      .set("Authorization", `Bearer ${adminAccess}`);
+    expect(activation.status).toBe(200);
+    expect(activation.body.status).toBe("active");
+    const activatedLogin = await request(app).post("/api/v1/auth/login").send({
+      tenantId: registration.body.tenant.id,
+      outletId: registration.body.outlet.id,
+      email: registration.body.owner.email,
+      password: "pending-owner-password",
+    });
+    expect(activatedLogin.status).toBe(200);
+    const managerLogin = await request(app)
+      .post("/api/v1/manager/auth/login")
+      .send({
+        email: registration.body.owner.email,
+        password: "pending-owner-password",
+      });
+    expect(managerLogin.status).toBe(200);
+    expect(managerLogin.body.accessToken).toBeTruthy();
+
+    const replayChallenge = await request(app)
+      .post("/api/v1/platform/auth/login")
+      .send({ email: admin.email, password: rootPassword });
+    const replay = await request(app)
+      .post("/api/v1/platform/auth/verify")
+      .send({
+        challengeToken: replayChallenge.body.challengeToken,
+        method: "authenticator",
+        code,
+      });
+    expect(replay.status).toBe(401);
+
+    const rotated = await request(app)
+      .post("/api/v1/platform/auth/refresh")
+      .send({ refreshToken: login.body.refreshToken });
+    expect(rotated.status).toBe(200);
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/platform/tenants")
+          .set("Authorization", `Bearer ${adminAccess}`)
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/platform/tenants")
+          .set("Authorization", `Bearer ${rotated.body.accessToken}`)
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post("/api/v1/platform/auth/logout")
+          .set("Authorization", `Bearer ${rotated.body.accessToken}`)
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/platform/tenants")
+          .set("Authorization", `Bearer ${rotated.body.accessToken}`)
+      ).status,
+    ).toBe(401);
+  });
+
   it("enrolls a manager-approved station device without persisting plaintext credentials", async () => {
     deviceCredential = randomBytes(32).toString("base64url");
     const r = await post("/devices/enroll", {

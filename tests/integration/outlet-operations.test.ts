@@ -284,6 +284,15 @@ it("creates permission-bounded staff accounts without exposing password data", a
   const list = await get("/staff");
   expect(JSON.stringify(list.body)).not.toContain(password);
   expect(JSON.stringify(list.body)).not.toContain("password_hash");
+  const manager = await post("/staff", {
+    email: "manager@operations.test",
+    password,
+    bundle: "manager",
+  });
+  expect(manager.status).toBe(201);
+  expect((await login("manager@operations.test")).body.permissions).toContain(
+    "outlets.create",
+  );
   const user = randomUUID(),
     role = randomUUID();
   await db.exec(

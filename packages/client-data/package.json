@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./sqlite": "./src/sqlite.ts"
+    "./sqlite": "./src/sqlite.ts",
+    "./sqlite-journal": "./src/sqlite-journal.ts"
   },
   "scripts": {
     "build": "tsc --outDir dist",

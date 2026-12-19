@@ -10,9 +10,11 @@ export async function publishOutbox(db: Database, io: Server) {
     );
     for (const row of batch) {
       if (
-        ["device.revoked", "device.assignments_updated"].includes(
-          row.event_json.type,
-        )
+        [
+          "device.revoked",
+          "device.assignments_updated",
+          "device.activation_renewed",
+        ].includes(row.event_json.type)
       ) {
         io.in(
           `device:${row.tenant_id}:${row.outlet_id}:${row.event_json.aggregateId}`,

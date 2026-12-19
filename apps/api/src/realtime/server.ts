@@ -4,7 +4,7 @@ import type { IdentityService } from "../modules/identity/index.js";
 export function attachRealtime(
   server: HttpServer,
   identity: IdentityService,
-  origin: string,
+  origin: string | string[],
 ) {
   const io = new Server(server, { cors: { origin } });
   io.use(async (socket, next) => {

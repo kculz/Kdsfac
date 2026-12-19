@@ -6,10 +6,12 @@ import {
   DurableSession,
   type DurableView,
 } from "@kdsfac/sync-client";
+import { printJobSchema } from "@kdsfac/contracts";
+import type { PrintJob } from "@kdsfac/contracts";
 import { SqliteStore } from "@kdsfac/client-data/sqlite";
 import type { SessionContext } from "@kdsfac/contracts";
 import type { DesktopRequest, DesktopState } from "./protocol.js";
-import type { DeviceVault } from "./vault.js";
+import type { DeviceVault, SavedDisplay } from "./vault.js";
 
 export function apiOrigin(value: string) {
   const url = new URL(value);
@@ -33,14 +35,16 @@ export function apiOrigin(value: string) {
 export class DesktopController {
   private client: ApiClient;
   private session?: DurableSession;
-  private context?: SessionContext;
-  private remember = false;
-  private credentialSaved = false;
+  private activation?: SavedDisplay;
+  private activationExpiredFromServer = false;
+  private printStatus: string | null = null;
+  private printAgentRegistered = false;
   private lastView: DurableView | null = null;
   constructor(
     private origin: string,
     private dataPath: string,
     private vault: DeviceVault,
+    private printer: { print(job: PrintJob): Promise<void> },
     fetcher: typeof fetch = fetch,
   ) {
     this.origin = apiOrigin(origin);
@@ -51,11 +55,31 @@ export class DesktopController {
     );
   }
   private clear() {
+    this.clearSession();
+  }
+  private clearSession() {
     this.session?.close();
     this.session = undefined;
-    this.context = undefined;
     this.lastView = null;
-    this.credentialSaved = false;
+    this.printStatus = null;
+    this.printAgentRegistered = false;
+  }
+  private async restoreActivation() {
+    if (this.activation) return;
+    const saved = await this.vault.load();
+    if (
+      saved?.apiOrigin === this.origin &&
+      saved.activationExpiresAt &&
+      saved.displayName
+    )
+      this.activation = saved;
+  }
+  private activationExpired() {
+    const expiresAt = this.activation?.activationExpiresAt;
+    return (
+      this.activationExpiredFromServer ||
+      Boolean(expiresAt && Date.parse(expiresAt) <= Date.now())
+    );
   }
   private async enrolled(context: SessionContext) {
     if (!context.principal.permissions.includes("kitchen.read"))
@@ -64,7 +88,6 @@ export class DesktopController {
         "This account needs kitchen access",
         403,
       );
-    this.context = context;
     const p = context.principal;
     if (!p.deviceId) return;
     const scope = {
@@ -83,86 +106,108 @@ export class DesktopController {
       context,
     );
     this.lastView = await this.session.refresh();
-    this.context = this.lastView.context;
-    if (this.remember) await this.saveCredential();
   }
-  private async saveCredential() {
-    const p = this.context?.principal;
-    if (!p?.deviceId)
-      throw new Error("Enroll this display before saving its credential");
-    await this.vault.save({
-      apiOrigin: this.origin,
-      tenantId: p.tenantId,
-      outletId: p.outletId,
-      credential: this.client.reconnectCredential(),
-    });
-    this.credentialSaved = true;
-    this.remember = true;
-  }
-
   private state(): DesktopState {
     const view = this.lastView;
+    const expired = this.activationExpired();
     return {
       apiOrigin: this.origin,
-      credentialSaved: this.credentialSaved,
-      phase: this.session ? "ready" : this.context ? "pairing" : "signed_out",
-      view: view
+      activation: this.activation
         ? {
-            context: view.context,
-            tickets: view.tickets,
-            queue: view.queue,
-            online: view.online,
-            error: view.error,
+            displayName: this.activation.displayName ?? "KDS desktop",
+            expiresAt: this.activation.activationExpiresAt ?? null,
           }
         : null,
+      phase: expired
+        ? "expired"
+        : this.session
+          ? "ready"
+          : this.activation
+            ? "login"
+            : "activation",
+      printStatus: this.printStatus,
+      view:
+        !expired && view
+          ? {
+              context: view.context,
+              tickets: view.tickets,
+              queue: view.queue,
+              online: view.online,
+              error: view.error,
+            }
+          : null,
     };
   }
   async execute(request: DesktopRequest): Promise<DesktopState> {
     try {
-      if (request.type === "login") {
-        this.clear();
-        this.remember = request.remember;
-        let credential = request.credential.trim();
-        if (!credential && request.remember) {
-          const saved = await this.vault.load();
-          if (
-            saved &&
-            saved.apiOrigin === this.origin &&
-            saved.tenantId === request.input.tenantId &&
-            saved.outletId === request.input.outletId
-          )
-            credential = saved.credential;
+      if (request.type === "status") {
+        await this.restoreActivation();
+        if (this.activationExpired()) {
+          this.activationExpiredFromServer = true;
+          this.clearSession();
+        } else if (this.session) {
+          this.lastView = await this.session.refresh();
+          if (this.lastView.context.server.canWrite)
+            await this.printPendingJobs();
         }
-        await this.client.login(request.input, credential);
+      } else if (request.type === "activate") {
+        if (!(await this.vault.available()))
+          throw new Error(
+            "Protected credential storage is unavailable; activation was not attempted",
+          );
+        this.clearSession();
+        const result = await this.client.activate(request.key);
+        const activation: SavedDisplay = {
+          apiOrigin: this.origin,
+          tenantId: result.tenantId,
+          outletId: result.outletId,
+          credential: request.key,
+          displayName: result.displayName,
+          activationExpiresAt: result.expiresAt,
+        };
+        await this.vault.save(activation);
+        this.activation = activation;
+        this.activationExpiredFromServer = false;
+      } else if (request.type === "login") {
+        await this.restoreActivation();
+        if (!this.activation)
+          throw new Error("Activate this desktop with a manager key first");
+        if (this.activationExpired()) {
+          this.activationExpiredFromServer = true;
+          this.clearSession();
+          return this.state();
+        }
+        await this.client.login(
+          {
+            tenantId: this.activation.tenantId,
+            outletId: this.activation.outletId,
+            ...request.input,
+          },
+          this.activation.credential,
+        );
         try {
           await this.enrolled((await this.client.workspace()).context);
         } catch (error) {
           await this.client.logout().catch(() => {});
           throw error;
         }
-      } else if (request.type === "remember") {
-        await this.saveCredential();
-      } else if (request.type === "pair") {
-        if (!this.context)
-          throw new Error("Sign in before pairing this display");
-        if (!(await this.vault.available()))
-          throw new Error(
-            "Protected credential storage is unavailable; pairing was not attempted",
-          );
-        this.remember = request.remember;
-        await this.enrolled((await this.client.pair(request.code)).context);
       } else if (request.type === "logout" || request.type === "forget") {
         try {
           await this.client.logout();
         } finally {
-          this.clear();
-          if (request.type === "forget") await this.vault.clear();
+          this.clearSession();
+          if (request.type === "forget") {
+            await this.vault.clear();
+            this.activation = undefined;
+            this.activationExpiredFromServer = false;
+          }
         }
-      } else if (request.type === "status") {
-        if (this.session) this.lastView = await this.session.refresh();
+      } else if (this.activationExpired()) {
+        this.activationExpiredFromServer = true;
+        this.clearSession();
       } else {
         if (!this.session)
-          throw new Error("Sign in and enroll this display first");
+          throw new Error("Sign in to this activated desktop first");
         try {
           if (request.type === "kitchen") {
             const p = this.lastView!.context.principal;
@@ -188,14 +233,68 @@ export class DesktopController {
       }
       return this.state();
     } catch (error) {
-      if (error instanceof ApiError && [401, 403].includes(error.status)) {
+      if (error instanceof ApiError && error.code === "ACTIVATION_EXPIRED") {
+        this.activationExpiredFromServer = true;
         await this.client.logout().catch(() => {});
-        this.clear();
+        this.clearSession();
+      } else if (
+        error instanceof ApiError &&
+        [401, 403].includes(error.status) &&
+        request.type !== "activate"
+      ) {
+        await this.client.logout().catch(() => {});
+        this.clearSession();
       }
       throw error;
     }
   }
   close() {
-    this.clear();
+    this.clearSession();
+  }
+
+  private async printPendingJobs() {
+    const principal = this.lastView?.context.principal;
+    if (!principal?.deviceId || !principal.stationIds?.length) return;
+    if (!this.printAgentRegistered) {
+      await this.client.request(
+        "/printer/agent/register",
+        {},
+        randomUUID(),
+        "POST",
+      );
+      this.printAgentRegistered = true;
+    }
+    const jobs = printJobSchema
+      .array()
+      .parse(await this.client.request("/printer/jobs"));
+    for (const job of jobs) {
+      let completion: {
+        status: "printed" | "uncertain";
+        failureReason?: string;
+      };
+      try {
+        await this.printer.print(job);
+        completion = { status: "printed" };
+      } catch (error) {
+        completion = {
+          status: "uncertain",
+          failureReason:
+            (error instanceof Error
+              ? error.message
+              : "Local printing failed"
+            ).slice(0, 500) || "Local printing failed",
+        };
+      }
+      this.printStatus =
+        completion.status === "printed"
+          ? `Ticket ${job.ticket.orderNumber} sent to ${job.printerName}`
+          : `Print uncertain for ticket ${job.ticket.orderNumber}: ${completion.failureReason}`;
+      await this.client.request(
+        `/printer/jobs/${job.id}/complete`,
+        completion,
+        undefined,
+        "POST",
+      );
+    }
   }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readdir, rm, access, mkdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,10 +78,11 @@ try {
     assert(result.ok, `Command ${path}: ${result.status}`);
     return result.json();
   };
-  await post("/devices/enroll", {
+  await post("/devices/activation-keys", {
     name: "Desktop runtime display",
-    credential,
     stationIds: [seedIds.station],
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    key: credential,
   });
   const orderId = randomUUID();
   await post("/orders", {
@@ -119,23 +120,35 @@ try {
     page = await application.firstWindow();
     page.setDefaultTimeout(15000);
     page.on("pageerror", (error) => errors.push(error.message));
-    await page
-      .getByRole("heading", { name: "Connect this kitchen display" })
+    await page!.locator("h1").first().waitFor();
+  };
+  const activate = async () => {
+    await page!.getByLabel("Activation key", { exact: true }).fill(credential);
+    await page!
+      .getByRole("button", { name: "Activate desktop", exact: true })
+      .click();
+    await page!
+      .getByRole("heading", { name: "Sign in to KDSFAC", exact: true })
       .waitFor();
   };
-  const login = async () => {
+  const login = async (expectBoard = true) => {
     await page!.getByLabel("Email", { exact: true }).fill("owner@kdsfac.local");
-    await page!.getByLabel("Password", { exact: true }).fill(password);
-    await page!
-      .getByLabel("Display credential", { exact: true })
-      .fill(credential);
+    const passwordInput = page!.getByLabel("Password", { exact: true });
+    await passwordInput.fill(password);
+    if (expectBoard) {
+      await page!.getByRole("button", { name: "Show password" }).click();
+      assert.equal(await passwordInput.getAttribute("type"), "text");
+      await page!.getByRole("button", { name: "Hide password" }).click();
+      assert.equal(await passwordInput.getAttribute("type"), "password");
+    }
     await page!.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page!
-      .getByRole("heading", {
-        name: "Harare Demo · Kitchen board",
-        exact: true,
-      })
-      .waitFor();
+    if (expectBoard)
+      await page!
+        .getByRole("heading", {
+          name: "Harare Demo · Kitchen board",
+          exact: true,
+        })
+        .waitFor();
   };
   await launch();
   assert.equal(
@@ -145,6 +158,14 @@ try {
   assert.deepEqual(await page!.evaluate("Object.keys(window.kdsfac)"), [
     "invoke",
   ]);
+  await activate();
+  const activationResponse = await fetch(api + "/api/v1/devices/activate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: credential }),
+  });
+  assert.equal(activationResponse.status, 200);
+  const activation = (await activationResponse.json()) as { deviceId: string };
   assert.equal(
     await page!.evaluate(
       "window.kdsfac.invoke({type:'sql',query:'DELETE FROM operations'}).then(result=>result.ok)",
@@ -201,7 +222,8 @@ try {
   const before = pending();
   assert.equal(before.length, 1);
   assert.equal(before[0].authorityEpoch, 1);
-  await assert.rejects(access(join(profile, "display.enc")));
+  const activationCiphertext = await readFile(join(profile, "display.enc"));
+  assert.equal(activationCiphertext.includes(Buffer.from(credential)), false);
   await application!.close();
   application = undefined;
   await launch(); // API remains unavailable; all renderer assets load locally.
@@ -227,13 +249,19 @@ try {
   assert.equal(bumps!.n, 1);
   assert.equal(pending().length, 0);
   await page!.getByRole("button", { name: "Sign out", exact: true }).click();
-  await page!
-    .getByRole("heading", { name: "Connect this kitchen display" })
-    .waitFor();
+  await page!.getByRole("heading", { name: "Sign in to KDSFAC" }).waitFor();
   assert.equal(
     await page!.getByLabel("Password", { exact: true }).inputValue(),
     "",
   );
+  await db.exec(
+    "UPDATE devices SET activation_expires_at=now()-interval '1 second' WHERE id=:device;UPDATE device_activations SET expires_at=now()-interval '1 second' WHERE device_id=:device",
+    { device: activation.deviceId },
+  );
+  await login(false);
+  await page!
+    .getByRole("heading", { name: "Desktop activation expired", exact: true })
+    .waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "PASS same-device replay applies once, recall works and logout clears renderer access",

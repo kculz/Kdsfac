@@ -7,6 +7,7 @@ import type {
   CommandContext,
   CommandService,
 } from "../synchronization/index.js";
+import type { PrintingService } from "../printing/index.js";
 export interface RoutedLine {
   id: string;
   stationId: string;
@@ -15,6 +16,7 @@ export class KitchenService {
   constructor(
     private db: Database,
     private commands: CommandService,
+    private printing: PrintingService,
   ) {}
   async route(ctx: CommandContext, orderId: string, lines: RoutedLine[]) {
     const p = ctx.principal;
@@ -48,6 +50,7 @@ export class KitchenService {
         orderId,
         stationId,
       });
+      await this.printing.enqueueAutomatic(ctx, ticketId);
     }
   }
   async tickets(p: Principal, tx?: Tx) {

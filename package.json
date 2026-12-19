@@ -8,7 +8,8 @@
   },
   "scripts": {
     "dev:api": "pnpm --filter @kdsfac/api dev",
-    "dev:web": "pnpm --filter @kdsfac/web dev",
+    "dev:manager": "pnpm --filter @kdsfac/manager dev",
+    "dev:super-admin": "pnpm --filter @kdsfac/super-admin dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "eslint . && node scripts/check-boundaries.mjs",
@@ -19,6 +20,8 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "db:migrate": "tsx packages/database/src/cli.ts migrate",
     "db:seed": "tsx packages/database/src/cli.ts seed",
+    "platform-admin:bootstrap": "tsx apps/api/src/scripts/bootstrap-platform-admin.ts",
+    "platform-admin:seed-initial": "tsx apps/api/src/scripts/seed-initial-platform-admins.ts",
     "db:rollback": "tsx packages/database/src/cli.ts rollback",
     "infra:up": "docker compose -f infrastructure/docker/compose.yaml up -d",
     "infra:down": "docker compose -f infrastructure/docker/compose.yaml down",

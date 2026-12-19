@@ -6,16 +6,13 @@ export const desktopRequest = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("login"),
-      input: loginSchema,
-      credential: z.string().max(128),
-      remember: z.boolean(),
+      input: loginSchema.pick({ email: true, password: true }),
     })
     .strict(),
   z
     .object({
-      type: z.literal("pair"),
-      remember: z.literal(true),
-      code: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+      type: z.literal("activate"),
+      key: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
     })
     .strict(),
   z
@@ -31,13 +28,13 @@ export const desktopRequest = z.discriminatedUnion("type", [
   z.object({ type: z.literal("recover") }).strict(),
   z.object({ type: z.literal("logout") }).strict(),
   z.object({ type: z.literal("forget") }).strict(),
-  z.object({ type: z.literal("remember") }).strict(),
 ]);
 export type DesktopRequest = z.infer<typeof desktopRequest>;
 export interface DesktopState {
   apiOrigin: string;
-  credentialSaved: boolean;
-  phase: "signed_out" | "pairing" | "ready";
+  activation: { displayName: string; expiresAt: string | null } | null;
+  phase: "activation" | "login" | "expired" | "ready";
+  printStatus: string | null;
   view: Pick<
     DurableView,
     "context" | "tickets" | "queue" | "online" | "error"

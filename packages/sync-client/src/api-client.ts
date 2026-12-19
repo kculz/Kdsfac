@@ -1,13 +1,19 @@
 import {
   loginSchema,
+  managerLoginSchema,
+  managerLoginResultSchema,
+  managerSelectWorkspaceSchema,
   tokensSchema,
   sessionContextSchema,
+  deviceActivationKeySchema,
+  deviceActivationSchema,
   menuItemSchema,
   kitchenTicketSchema,
   type AuthTokens,
   type SessionContext,
   type MenuItem,
   type KitchenTicket,
+  type ManagerWorkspace,
 } from "@kdsfac/contracts";
 export class ApiError extends Error {
   constructor(
@@ -24,11 +30,16 @@ export interface Workspace {
   tickets: KitchenTicket[];
   deviceRequired: boolean;
 }
+export interface ApiRandomSource {
+  randomUUID(): string;
+  getRandomValues(array: Uint8Array): Uint8Array;
+}
 // Tokens and device credentials are intentionally memory-only. This online client is not an offline queue.
 export class ApiClient {
   private tokens?: AuthTokens;
   private context?: SessionContext;
   private deviceToken?: string;
+  private pendingManagerWorkspaces?: ManagerWorkspace[];
   private generation = 0;
   private pendingPairing?: {
     code: string;
@@ -40,14 +51,32 @@ export class ApiClient {
   constructor(
     private fetcher: typeof fetch = fetch,
     private onSessionLost: () => void = () => {},
+    private random: ApiRandomSource = globalThis.crypto,
   ) {
     // Window.fetch requires its owning global object; injected transports keep the same call contract.
     this.fetcher = fetcher.bind(globalThis);
+  }
+  private async fetchWithin(
+    path: string,
+    options: RequestInit,
+    timeoutMs = 15000,
+  ) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await this.fetcher(path, {
+        ...options,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
   private clear() {
     this.tokens = undefined;
     this.context = undefined;
     this.deviceToken = undefined;
+    this.pendingManagerWorkspaces = undefined;
     this.refreshFlight = undefined;
     this.pendingPairing = undefined;
     this.generation++;
@@ -88,7 +117,7 @@ export class ApiClient {
     const body = loginSchema.parse(input);
     this.clear();
     const generation = this.generation;
-    const response = await this.fetcher("/api/v1/auth/login", {
+    const response = await this.fetchWithin("/api/v1/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -98,6 +127,76 @@ export class ApiClient {
     this.tokens = tokens;
     this.deviceToken = deviceToken?.trim() || undefined;
   }
+  async loginByEmail(input: unknown) {
+    const body = managerLoginSchema.parse(input);
+    this.clear();
+    const generation = this.generation;
+    const response = await this.fetchWithin("/api/v1/manager/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = managerLoginResultSchema.parse(await this.read(response));
+    this.assertGeneration(generation);
+    if ("selectionRequired" in result) {
+      this.pendingManagerWorkspaces = result.workspaces;
+      return result;
+    }
+    this.tokens = result;
+    return { selectionRequired: false as const };
+  }
+  async selectWorkspace(tenantId: string, outletId: string) {
+    const generation = this.generation,
+      workspace = this.pendingManagerWorkspaces?.find(
+        (option) =>
+          option.tenantId === tenantId && option.outletId === outletId,
+      );
+    if (!workspace)
+      throw new ApiError(
+        "INVALID_WORKSPACE_SELECTION",
+        "Choose a workspace from the available list",
+        400,
+      );
+    const body = managerSelectWorkspaceSchema.parse({
+      challengeToken: workspace.challengeToken,
+      tenantId,
+      outletId,
+    });
+    const response = await this.fetchWithin(
+      "/api/v1/manager/auth/select-workspace",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    try {
+      const tokens = tokensSchema.parse(await this.read(response));
+      this.assertGeneration(generation);
+      this.tokens = tokens;
+      this.pendingManagerWorkspaces = undefined;
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        generation === this.generation
+      )
+        this.clear();
+      throw error;
+    }
+  }
+  cancelWorkspaceSelection() {
+    if (this.pendingManagerWorkspaces) this.clear();
+  }
+  async activate(key: string) {
+    const body = deviceActivationKeySchema.parse({ key });
+    const response = await this.fetchWithin("/api/v1/devices/activate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return deviceActivationSchema.parse(await this.read(response));
+  }
   private async rotate(generation: number) {
     if (this.refreshFlight?.generation === generation)
       return this.refreshFlight.promise;
@@ -106,7 +205,7 @@ export class ApiClient {
       throw new ApiError("NOT_AUTHORIZED", "Sign in to continue", 401);
     const promise = (async () => {
       try {
-        const response = await this.fetcher("/api/v1/auth/refresh", {
+        const response = await this.fetchWithin("/api/v1/auth/refresh", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refreshToken }),
@@ -173,11 +272,14 @@ export class ApiClient {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     };
     const send = (access: string) =>
-      this.fetcher(`/api/v1${path}`, {
-        ...options,
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: { ...headers, Authorization: `Bearer ${access}` },
-      });
+      this.fetchWithin(
+        `/api/v1${path}`,
+        {
+          ...options,
+          headers: { ...headers, Authorization: `Bearer ${access}` },
+        },
+        timeoutMs,
+      );
     let response = await send(token);
     this.assertGeneration(generation);
     if (response.status === 401) {
@@ -198,10 +300,13 @@ export class ApiClient {
     this.context = context;
     return context;
   }
-  async workspace(): Promise<Workspace> {
+  async workspace(
+    options: { includeKitchen?: boolean } = {},
+  ): Promise<Workspace> {
     const generation = this.generation;
     const context = await this.loadContext(),
-      permissions = context.principal.permissions;
+      permissions = context.principal.permissions,
+      includeKitchen = options.includeKitchen ?? true;
     const deviceRequired =
       permissions.includes("kitchen.read") &&
       !permissions.includes("orders.read") &&
@@ -212,7 +317,7 @@ export class ApiClient {
             menuItemSchema.array().parse(value),
           )
         : Promise.resolve([]),
-      permissions.includes("kitchen.read") && !deviceRequired
+      includeKitchen && permissions.includes("kitchen.read") && !deviceRequired
         ? this.request("/kitchen/tickets").then((value) =>
             kitchenTicketSchema.array().parse(value),
           )
@@ -221,7 +326,10 @@ export class ApiClient {
     this.assertGeneration(generation);
     return { context, menu, tickets, deviceRequired };
   }
-  async switchOutlet(outletId: string) {
+  async switchOutlet(
+    outletId: string,
+    options: { includeKitchen?: boolean } = {},
+  ) {
     const generation = this.generation;
     const tokens = tokensSchema.parse(
       await this.request("/auth/switch-outlet", { outletId }),
@@ -233,12 +341,12 @@ export class ApiClient {
     this.deviceToken = undefined;
     this.pendingPairing = undefined;
     this.refreshFlight = undefined;
-    return this.workspace();
+    return this.workspace(options);
   }
   async pair(code: string) {
     const generation = this.generation;
     if (!this.pendingPairing || this.pendingPairing.code !== code) {
-      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const bytes = this.random.getRandomValues(new Uint8Array(32));
       const credential = btoa(String.fromCharCode(...bytes))
         .replaceAll("+", "-")
         .replaceAll("/", "_")
@@ -246,7 +354,7 @@ export class ApiClient {
       this.pendingPairing = {
         code,
         credential,
-        key: crypto.randomUUID(),
+        key: this.random.randomUUID(),
         applied: false,
       };
     }

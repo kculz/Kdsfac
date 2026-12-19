@@ -16,6 +16,7 @@
   "dependencies": {
     "@kdsfac/contracts": "workspace:*",
     "@kdsfac/client-data": "workspace:*",
+    "@kdsfac/printer-core": "workspace:*",
     "@kdsfac/sync-client": "workspace:*",
     "zod": "4.6.7"
   }

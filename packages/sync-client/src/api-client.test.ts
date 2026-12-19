@@ -68,6 +68,56 @@ describe("online authenticated client", () => {
     expect((await client.loadContext()).outlet.id).toBe(ids.outlet);
   });
 
+  it("authenticates Managers by email and selects only a returned workspace", async () => {
+    const challengeToken = "a".repeat(43),
+      workspace = {
+        tenantId: ids.tenant,
+        tenantName: "Demo Kitchen",
+        outletId: ids.outlet,
+        outletName: "Demo outlet",
+        challengeToken,
+      };
+    const fetcher = mock((path, options) => {
+      if (path.endsWith("/manager/auth/login")) {
+        expect(options.body).toBe(
+          JSON.stringify({
+            email: "test@example.com",
+            password: "test-password",
+          }),
+        );
+        return response({
+          selectionRequired: true,
+          workspaces: [
+            workspace,
+            { ...workspace, outletId: "10000000-0000-4000-8000-000000000005" },
+          ],
+        });
+      }
+      if (path.endsWith("/manager/auth/select-workspace")) {
+        expect(options.body).toBe(
+          JSON.stringify({
+            challengeToken,
+            tenantId: ids.tenant,
+            outletId: ids.outlet,
+          }),
+        );
+        return response(tokens());
+      }
+      return response(
+        { error: { code: "NOT_FOUND", message: "Unexpected" } },
+        404,
+      );
+    });
+    const client = new ApiClient(fetcher);
+    const result = await client.loginByEmail({
+      email: "TEST@example.com",
+      password: "test-password",
+    });
+    expect(result.selectionRequired).toBe(true);
+    await client.selectWorkspace(ids.tenant, ids.outlet);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("loads only assigned kitchen data for a cook and never requests the menu", async () => {
     const paths: string[] = [];
     const fetcher = mock((path) => {
@@ -118,6 +168,33 @@ describe("online authenticated client", () => {
     await client.login(login);
     expect((await client.workspace()).tickets).toEqual([]);
     expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it("can load a manager workspace without fetching kitchen-display tickets", async () => {
+    const paths: string[] = [];
+    const fetcher = mock((path) => {
+      paths.push(path);
+      if (path.endsWith("/auth/login")) return response(tokens());
+      if (path.endsWith("/context"))
+        return response(
+          context([
+            "orders.read",
+            "orders.write",
+            "kitchen.read",
+            "devices.manage",
+          ]),
+        );
+      if (path.endsWith("/menu/items")) return response([]);
+      throw new Error("Kitchen-display route must not be requested");
+    });
+    const client = new ApiClient(fetcher);
+    await client.login(login);
+    const workspace = await client.workspace({ includeKitchen: false });
+    expect(workspace.tickets).toEqual([]);
+    expect(paths).toEqual([
+      "/api/v1/auth/login",
+      "/api/v1/context",
+      "/api/v1/menu/items",
+    ]);
   });
   it("coalesces concurrent refresh attempts and retries with the same command body key and authority epoch", async () => {
     const entered = deferred<void>(),
@@ -310,8 +387,10 @@ describe("online authenticated client", () => {
   it("rotates outlet sessions and drops the previous outlet device binding", async () => {
     const next = "10000000-0000-4000-8000-000000000009";
     let switched = false;
+    const paths: string[] = [];
     const headers: RequestInit[] = [];
     const fetcher = mock((path, options) => {
+      paths.push(path);
       if (path.endsWith("/auth/login")) return response(tokens());
       if (path.endsWith("/auth/switch-outlet")) {
         switched = true;
@@ -319,7 +398,7 @@ describe("online authenticated client", () => {
       }
       headers.push(options);
       if (path.endsWith("/context")) {
-        const value = context(["orders.read"], !switched);
+        const value = context(["orders.read", "kitchen.read"], !switched);
         if (switched) {
           value.principal.outletId = next;
           value.outlet.id = next;
@@ -331,8 +410,9 @@ describe("online authenticated client", () => {
     const client = new ApiClient(fetcher);
     await client.login(login, "old-device");
     await client.loadContext();
-    const result = await client.switchOutlet(next);
+    const result = await client.switchOutlet(next, { includeKitchen: false });
     expect(result.context.outlet.id).toBe(next);
+    expect(paths).not.toContain("/api/v1/kitchen/tickets");
     expect(headers.at(-1)!.headers).not.toHaveProperty("X-Device-Token");
   });
 });

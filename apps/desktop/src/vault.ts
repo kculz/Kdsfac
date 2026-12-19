@@ -7,6 +7,8 @@ const identity = z
     tenantId: z.uuid(),
     outletId: z.uuid(),
     credential: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+    displayName: z.string().min(1).max(100).optional(),
+    activationExpiresAt: z.iso.datetime().nullable().optional(),
   })
   .strict();
 export type SavedDisplay = z.infer<typeof identity>;

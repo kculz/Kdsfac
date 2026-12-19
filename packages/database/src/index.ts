@@ -5,6 +5,17 @@ export const migrations = [
   "001-foundation",
   "002-kitchen-device-controls",
   "003-outlet-operations",
+  "004-platform-administrators",
+  "005-station-printing",
+  "006-desktop-activation",
+  "007-manager-outlet-access",
+  "008-tenant-registration-status",
+  "009-manager-login-and-tenant-contact",
+  "010-platform-admin-email-otp",
+  "011-menu-extras-inventory-salaries",
+  "012-outlet-contact-details",
+  "013-capacity-pricing-plans",
+  "014-billing-cycle-and-platform-pricing",
 ] as const;
 export class Database {
   readonly sequelize: Sequelize;

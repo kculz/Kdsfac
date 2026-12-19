@@ -73,10 +73,16 @@ export class OrderingService {
     const lines = [];
     for (const line of input.items) {
       const item = await this.catalog.priced(p, line.menuItemId, ctx.tx);
+      const unitCostMinor = await this.catalog.computeUnitCost(
+        p,
+        line.menuItemId,
+        ctx.tx,
+      );
       lines.push({
         ...line,
         name: item.name as string,
         price: Number(item.price_minor),
+        unitCostMinor,
         currency: item.currency as string,
         stationId: item.station_id as string,
       });
@@ -105,7 +111,7 @@ export class OrderingService {
     );
     for (const line of lines)
       await this.db.exec(
-        `INSERT INTO order_items(id,tenant_id,outlet_id,order_id,menu_item_id,station_id,name,price_minor,quantity,notes) VALUES (:id,:tenant,:outlet,:orderId,:menuItemId,:stationId,:name,:price,:quantity,:notes)`,
+        `INSERT INTO order_items(id,tenant_id,outlet_id,order_id,menu_item_id,station_id,name,price_minor,unit_cost_minor,quantity,notes) VALUES (:id,:tenant,:outlet,:orderId,:menuItemId,:stationId,:name,:price,:unitCostMinor,:quantity,:notes)`,
         { ...line, tenant: p.tenantId, outlet: p.outletId, orderId: input.id },
         ctx.tx,
       );
@@ -132,10 +138,16 @@ export class OrderingService {
     const lines = [];
     for (const line of input.items) {
       const menu = await this.catalog.priced(p, line.menuItemId, ctx.tx);
+      const unitCostMinor = await this.catalog.computeUnitCost(
+        p,
+        line.menuItemId,
+        ctx.tx,
+      );
       lines.push({
         ...line,
         name: menu.name,
         price: Number(menu.price_minor),
+        unitCostMinor,
         currency: menu.currency,
         stationId: menu.station_id,
       });
@@ -155,7 +167,7 @@ export class OrderingService {
     );
     for (const line of lines)
       await this.db.exec(
-        "INSERT INTO order_items(id,tenant_id,outlet_id,order_id,menu_item_id,station_id,name,price_minor,quantity,notes) VALUES (:id,:tenant,:outlet,:orderId,:menuItemId,:stationId,:name,:price,:quantity,:notes)",
+        "INSERT INTO order_items(id,tenant_id,outlet_id,order_id,menu_item_id,station_id,name,price_minor,unit_cost_minor,quantity,notes) VALUES (:id,:tenant,:outlet,:orderId,:menuItemId,:stationId,:name,:price,:unitCostMinor,:quantity,:notes)",
         { ...line, tenant: p.tenantId, outlet: p.outletId, orderId: id },
         ctx.tx,
       );
@@ -209,12 +221,18 @@ export class OrderingService {
         "INVALID_TRANSITION",
         "Only draft orders can be submitted",
       );
-    const lines = await this.db.rows<{ id: string; stationId: string }>(
-      'SELECT id,station_id AS "stationId" FROM order_items WHERE tenant_id=:tenant AND outlet_id=:outlet AND order_id=:id',
+    const lines = await this.db.rows<{
+      id: string;
+      stationId: string;
+      menuItemId: string;
+      quantity: number;
+    }>(
+      'SELECT id,station_id AS "stationId",menu_item_id AS "menuItemId",quantity FROM order_items WHERE tenant_id=:tenant AND outlet_id=:outlet AND order_id=:id',
       { tenant: p.tenantId, outlet: p.outletId, id },
       ctx.tx,
     );
     await this.kitchen.route(ctx, id, lines);
+    await this.catalog.deductStockForOrder(p, lines, ctx.tx);
     await this.db.exec(
       "UPDATE orders SET status='submitted',version=version+1,updated_at=now() WHERE id=:id",
       { id },
